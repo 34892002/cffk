@@ -2,6 +2,8 @@ export const enUSErrorMessages: Record<string, string> = {
   AUTH_REQUIRED: "Please sign in to continue.",
   ADMIN_ACCESS_REQUIRED: "Your administrator session has expired. Please sign in again.",
   DATABASE_UNAVAILABLE: "The service is temporarily unavailable. Please try again later.",
+  TURNSTILE_REQUIRED: "Complete the CAPTCHA first.",
+  TURNSTILE_FAILED: "Human verification failed. Refresh the page and try again.",
   ROOT_SETUP_NOT_FOUND: "The setup page does not exist.",
 
   ROOT_SETUP_USERNAME_INVALID: "Invalid username format.",
@@ -198,6 +200,7 @@ export const enUSErrorMessages: Record<string, string> = {
   CONTACT_EMAIL_INVALID: "Enter a valid contact email address.",
   RECEIVER_INFO_REQUIRED: "Enter complete recipient information.",
   DISCOUNT_CODE_NOT_FOUND: "The discount code does not exist.",
+  DISCOUNT_CODE_UNAVAILABLE: "This discount code is currently unavailable.",
   DISCOUNT_CODE_DISABLED: "The discount code is disabled.",
   DISCOUNT_CODE_EXPIRED: "The discount code has expired.",
   DISCOUNT_CODE_EXHAUSTED: "The discount code has reached its usage limit.",

@@ -5,12 +5,13 @@ import type { RuntimeAdapter } from "@universal-middleware/core";
 import { betterAuth, type BetterAuthOptions } from "better-auth";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import { drizzleAdapter } from "@better-auth/drizzle-adapter";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { captcha, twoFactor } from "better-auth/plugins";
 import { getDrizzleDb } from "../database/drizzle";
 import { schema } from "../database/drizzle/schema";
 import { dispatchPush } from "./push/service";
 import { allowPasswordResetRequest } from "./auth/reset-rate-limit";
+import { requestEmailChange } from "./auth/email-change";
 import { getSiteSettings } from "./site/public-settings";
 
 const APP_NAME = "CFFK 发卡";
@@ -23,8 +24,6 @@ type AuthConfigOptions = {
 };
 
 const REGISTRATION_DISABLED_MESSAGE = "本站还未开启注册功能，如需帮助请联系客服。";
-const EMAIL_CHANGE_INTERVAL_MS = 24 * 60 * 60 * 1000;
-const EMAIL_CHANGE_RESEND_INTERVAL_MS = 60 * 1000;
 
 export function getAuthConfig(runtime?: RuntimeAdapter, publicOrigin?: string, options: AuthConfigOptions = {}): BetterAuthOptions {
   const runtimeEnv = (runtime && "env" in runtime ? runtime.env : undefined) as AuthRuntimeEnv | undefined;
@@ -34,6 +33,17 @@ export function getAuthConfig(runtime?: RuntimeAdapter, publicOrigin?: string, o
     if (!database) {
       console.error("Better Auth email delivery is unavailable");
       return;
+    }
+
+    // Never build auth email links from the request Host. Until the admin saves
+    // a site URL there is no trusted origin, so refuse to send (setup has no
+    // visitor-facing email link and skips this guard).
+    if (!publicOrigin) {
+      if (options.allowSetupRegistration) return;
+      throw new APIError("SERVICE_UNAVAILABLE", {
+        code: "SITE_URL_REQUIRED",
+        message: "Set the site URL in system settings before using email authentication.",
+      });
     }
 
     try {
@@ -97,6 +107,25 @@ export function getAuthConfig(runtime?: RuntimeAdapter, publicOrigin?: string, o
           .where(sql`${schema.user.id} = ${user.id} AND ${schema.user.emailChangePendingEmail} = ${user.email}`);
       },
     },
+    // Runs after credentials are verified, so anonymous probes cannot use the
+    // response to enumerate disabled accounts. Better Auth has already returned
+    // the same generic error for unknown emails and wrong passwords by then.
+    databaseHooks: {
+      session: {
+        create: {
+          before: async (session) => {
+            const [account] = await getDrizzleDb(runtime)
+              .select({ disabledAt: schema.user.disabledAt })
+              .from(schema.user)
+              .where(eq(schema.user.id, session.userId))
+              .limit(1);
+            if (account?.disabledAt) {
+              throw new APIError("FORBIDDEN", { code: "ACCOUNT_DISABLED", message: "Account is disabled." });
+            }
+          },
+        },
+      },
+    },
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
         const database = runtimeEnv?.DB;
@@ -118,13 +147,9 @@ export function getAuthConfig(runtime?: RuntimeAdapter, publicOrigin?: string, o
           if (!userId) throw new APIError("UNAUTHORIZED", { message: "Authentication is required." });
           if (!newEmail) throw new APIError("BAD_REQUEST", { message: "A new email is required." });
 
-          const requestedAt = new Date();
-          const result = await getDrizzleDb(runtime)
-            .update(schema.user)
-            .set({ emailChangePendingEmail: newEmail, emailChangeLastSentAt: requestedAt })
-            .where(sql`${schema.user.id} = ${userId} AND (${schema.user.emailChangeRequestedAt} IS NULL OR ${schema.user.emailChangeRequestedAt} <= ${new Date(requestedAt.getTime() - EMAIL_CHANGE_INTERVAL_MS)}) AND (${schema.user.emailChangeLastSentAt} IS NULL OR ${schema.user.emailChangeLastSentAt} <= ${new Date(requestedAt.getTime() - EMAIL_CHANGE_RESEND_INTERVAL_MS)})`)
-            .returning({ id: schema.user.id });
-          if (!result.length) throw new APIError("TOO_MANY_REQUESTS", { message: "Email change request rate limit exceeded." });
+          if (!(await requestEmailChange(database, userId, newEmail))) {
+            throw new APIError("TOO_MANY_REQUESTS", { message: "Email change request rate limit exceeded." });
+          }
           return;
         }
 
@@ -146,7 +171,7 @@ export function getAuthConfig(runtime?: RuntimeAdapter, publicOrigin?: string, o
     appName: APP_NAME,
     plugins: [
       twoFactor({ issuer: "CFFK 发卡" }),
-      ...(turnstile.enabled ? [captcha({ provider: "cloudflare-turnstile", secretKey: turnstile.secretKey!, endpoints: ["/sign-in/email", "/request-password-reset"] })] : []),
+      ...(turnstile.enabled ? [captcha({ provider: "cloudflare-turnstile", secretKey: turnstile.secretKey!, endpoints: ["/sign-in/email", "/sign-up/email", "/request-password-reset", "/change-email", "/send-verification-email"] })] : []),
     ],
   };
 }
