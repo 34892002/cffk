@@ -80,3 +80,5 @@ WHERE `scene` IN ('ORDER_PAID', 'DELIVERY_SUCCESS', 'DELIVERY_FAILED')
   AND json_extract(`templateJson`, '$.translations."en-US".body') IS NOT NULL
   AND instr(json_extract(`templateJson`, '$.translations."en-US".body'), '{{customFields}}') = 0;--> statement-breakpoint
 ALTER TABLE `siteSetting` ADD `checkoutTurnstileEnabled` integer DEFAULT false NOT NULL;
+--> statement-breakpoint
+ALTER TABLE `siteSetting` ADD `noticePopupAlways` integer DEFAULT false NOT NULL;

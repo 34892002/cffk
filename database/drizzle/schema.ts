@@ -97,6 +97,7 @@ export const siteSetting = sqliteTable("siteSetting", {
   logoIcon: text("logoIcon"),
   notice: text("notice"),
   noticePopupEnabled: integer("noticePopupEnabled", { mode: "boolean" }).notNull().default(false),
+  noticePopupAlways: integer("noticePopupAlways", { mode: "boolean" }).notNull().default(false),
   supportContact: text("supportContact"),
   footerText: text("footerText"),
   orderNotice: text("orderNotice"),

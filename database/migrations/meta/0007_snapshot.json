@@ -3126,6 +3126,14 @@
           "autoincrement": false,
           "default": false
         },
+        "noticePopupAlways": {
+          "name": "noticePopupAlways",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": false
+        },
         "supportContact": {
           "name": "supportContact",
           "type": "text",

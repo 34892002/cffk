@@ -15,7 +15,10 @@
     <section class="border-b bg-background pt-16">
       <div class="mx-auto grid max-w-6xl gap-5 px-5 py-8 sm:grid-cols-[minmax(0,1fr)_22rem] sm:items-center">
         <div v-if="localizedNotice" class="flex min-w-0 items-center gap-3 text-sm leading-6 text-muted-foreground">
-          <InfoIcon class="size-4 shrink-0 text-foreground" />
+          <div class="flex shrink-0 items-center gap-1.5">
+            <InfoIcon class="size-4 shrink-0 text-foreground" />
+            <button type="button" class="cursor-pointer text-xs font-medium text-foreground underline underline-offset-4 hover:opacity-80" @click="noticeDetailOpen = true">{{ messages.storefront.noticeViewFull }}</button>
+          </div>
           <div class="min-w-0 max-w-[28.8rem] overflow-hidden whitespace-nowrap">
             <p v-if="!shouldMarqueeNotice" class="m-0 truncate" :title="localizedNotice">{{ localizedNotice }}</p>
             <template v-else>
@@ -94,6 +97,18 @@
         </DialogFooter>
       </DialogContent>
     </Dialog>
+
+    <Dialog v-model:open="noticeDetailOpen">
+      <DialogContent class="max-w-lg">
+        <DialogHeader>
+          <DialogTitle>{{ messages.storefront.noticeTitle }}</DialogTitle>
+        </DialogHeader>
+        <p class="max-h-[60vh] overflow-y-auto whitespace-pre-wrap wrap-break-word text-sm leading-6 text-muted-foreground">{{ localizedNotice }}</p>
+        <DialogFooter>
+          <DialogClose as-child><Button type="button" class="w-full">{{ messages.common.close }}</Button></DialogClose>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   </main>
 </template>
 
@@ -116,6 +131,7 @@ import { useStorefrontPreferences } from "@/lib/storefront-preferences";
 import { pickLocalizedOptionalText, pickLocalizedText, type LocalizedNullableText } from "@/lib/i18n/localized-text";
 import { readCookieValue } from "@/lib/i18n/locale";
 import { noticeVersion } from "@/lib/notice-version";
+import { hasShownNoticePopupThisLoad, markNoticePopupShownThisLoad } from "@/lib/notice-popup-session";
 
 type Product = Data["products"][number];
 type Category = Data["categories"][number];
@@ -124,7 +140,7 @@ type Site = {
   subtitle: LocalizedNullableText;
   logo: string | null;
   notice: LocalizedNullableText;
-  noticePopupEnabled: boolean;
+  noticePopupMode: "off" | "once" | "always";
 
   footerText: LocalizedNullableText;
 };
@@ -138,8 +154,10 @@ const query = ref("");
 const localizedNotice = computed(() => (site.notice ? pickLocalizedText(site.notice, locale.value) : ""));
 const localizedSubtitle = computed(() => (site.subtitle ? pickLocalizedText(site.subtitle, locale.value) : ""));
 const shouldMarqueeNotice = computed(() => localizedNotice.value.length > 30);
+const noticePopupMode = site.noticePopupMode;
 const noticeCookieName = "storefront-notice-seen";
 const noticePopupOpen = ref(false);
+const noticeDetailOpen = ref(false);
 
 function writeNoticeSeen() {
   const text = localizedNotice.value.trim();
@@ -149,11 +167,17 @@ function writeNoticeSeen() {
 }
 function closeNoticePopup(open: boolean) {
   noticePopupOpen.value = open;
-  if (!open) writeNoticeSeen();
+  if (!open && noticePopupMode === "once") writeNoticeSeen();
 }
 onMounted(() => {
   const text = localizedNotice.value.trim();
-  if (!site.noticePopupEnabled || !text) return;
+  if (noticePopupMode === "off" || !text) return;
+  if (noticePopupMode === "always") {
+    if (hasShownNoticePopupThisLoad()) return;
+    markNoticePopupShownThisLoad();
+    noticePopupOpen.value = true;
+    return;
+  }
   if (readCookieValue(document.cookie, noticeCookieName) !== noticeVersion(text)) noticePopupOpen.value = true;
 });
 const brandLogoUrl = computed(() => site.logo || logoUrl);

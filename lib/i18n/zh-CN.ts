@@ -33,6 +33,7 @@ const messages = {
     noProducts: "暂无可购买商品",
     noProductsDescription: "商品上架后会显示在这里。",
     noticeTitle: "站点公告",
+    noticeViewFull: "查看全文",
     contactSupport: "联系客服",
   },
   auth: {

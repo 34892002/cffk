@@ -35,6 +35,7 @@ export default {
     noProducts: "暫無可購買商品",
     noProductsDescription: "商品上架後會顯示在這裡。",
     noticeTitle: "站點公告",
+    noticeViewFull: "查看全文",
     contactSupport: "聯絡客服",
   },
   auth: {
