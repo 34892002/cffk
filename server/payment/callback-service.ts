@@ -1,7 +1,7 @@
 
 
 import { reportUnexpectedServerError } from "@/server/error-handling";
-import { getPaymentProvider } from "./config";
+import { getLegacyPaymentProvider, getPaymentProviderByInstanceKey } from "./config";
 import { PaymentFlowService } from "./flow-service";
 import { PaymentLogService } from "./log-service";
 import { paymentRepository } from "./repository";
@@ -15,10 +15,12 @@ export function paymentCallbackResponse(ok: boolean) {
 export class PaymentCallbackService {
   constructor(private readonly database: D1Database, private readonly runtime: Record<string, unknown> = {}) {}
 
-  async handle(provider: PaymentProviderKind, input: { payload: Record<string, string>; rawBody?: string; rawBodyBytes?: Uint8Array; headers?: Headers }) {
+  async handle(provider: PaymentProviderKind, input: { payload: Record<string, string>; rawBody?: string; rawBodyBytes?: Uint8Array; headers?: Headers }, instanceKey?: string) {
     const logs = new PaymentLogService(this.database);
-    const configured = await getPaymentProvider(this.database, provider);
-    if (!configured || configured.configStatus !== "valid" || !configured.isEnabled) {
+    const configured = instanceKey
+      ? await getPaymentProviderByInstanceKey(this.database, instanceKey)
+      : await getLegacyPaymentProvider(this.database, provider);
+    if (!configured || configured.provider !== provider || configured.configStatus !== "valid") {
       await logs.writeBestEffort({ provider, eventType: "NOTIFY", verifyStatus: "FAILED", message: "PAYMENT_PROVIDER_NOT_AVAILABLE", payload: input.payload });
       return this.response(provider, false, input);
     }
@@ -41,7 +43,8 @@ export class PaymentCallbackService {
     const config = JSON.parse(configured.configJson) as Record<string, unknown>;
     const expectedCurrency = typeof config.currency === "string" ? config.currency.toUpperCase() : undefined;
     const record = result.orderNo ? await paymentRepository(this.database).findOrder(result.orderNo, provider) : null;
-    const attempt = record ? await paymentRepository(this.database).findMatchingAttempt(record.id, provider, result.paymentOrderNo) : null;
+    const attempt = record ? await paymentRepository(this.database).findMatchingAttempt(record.id, provider, result.paymentOrderNo, configured.id) : null;
+    const instanceMatches = Boolean(record && (record.paymentProviderId === null || record.paymentProviderId === configured.id));
     if (provider === "PERPAY" && result.verified && result.message === "PERPAY_REFUND_UPDATED") {
       await logs.writeBestEffort({ orderId: record?.id, provider, orderNo: result.orderNo, paymentOrderNo: result.paymentOrderNo, eventType: "NOTIFY", verifyStatus: "VERIFIED", message: result.message, payload: input.payload });
       return this.response(provider, true, input);
@@ -50,6 +53,7 @@ export class PaymentCallbackService {
       && result.orderNo
       && record
       && attempt
+      && instanceMatches
       && result.amount !== undefined
       && result.amount === record.amount
       && (!expectedCurrency || (result.currency !== undefined && result.currency.toUpperCase() === expectedCurrency))

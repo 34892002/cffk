@@ -187,7 +187,7 @@ async function deleteRow() {
 - 服务端内部判断（下单快照、邮件变量）继续用 `readContentTranslations()` + `localizeContentText()`，按字段回退到原列（简体中文）。
 - 后台在商品编辑器、分类、系统设置中用“编辑语言”维护译文；新增可译字段时必须复用 `PRODUCT_TRANSLATION_FIELDS` / `SKU_TRANSLATION_FIELDS` / `CATEGORY_TRANSLATION_FIELDS` / `SITE_TRANSLATION_FIELDS` 白名单。
 - 下单时按 `order.locale` 写入 `productNameSnapshot`，使订单、邮件与历史快照和买家看到的语言一致。
-- 支付渠道的内置默认名称（支付宝、易支付等）由 `lib/i18n/payment-providers.ts` 按语言展示；目前只有支付宝、易支付提供繁体与英文名，其余渠道回退到 D1 中的默认中文名。管理员自定义过的名称原样显示，不覆盖。后台列表仍显示 D1 中的名称。
+- 支付渠道实例由管理员配置两个名称：`name` 用于后台内部识别和订单快照，`displayName` 用于前台支付按钮。`displayName` 必填，可同时维护 `zh-TW` / `en-US` 译文，前台按当前语言取值；同一收款类型可以配置多个实例。后台支付列表只展示已添加的实例，不再按支付类型预置固定行。收款类型创建后不可修改，连接参数、展示名和启用状态仍可编辑。
 - 内置默认分类（`slug = default`）不允许后台编辑，其名称使用 `lib/i18n/category-names.ts` 的本地化标签（General / 預設分類）。
 - Slug、价格、封面、客服联系方式和自定义代码不参与翻译。
 - Telefunc 入参类型不要使用带连字符的字面量联合键（例如 `Record<"zh-TW" | "en-US", ...>`）：Telefunc 的 shield 会生成 `en-US: ...` 这类未加引号的非法代码。统一使用 `ContentTranslations`（字符串索引 + 运行时校验）。
@@ -204,7 +204,7 @@ async function deleteRow() {
 4. `lib/i18n/<locale>.ts`：新建字典并 `satisfies Messages`，key 必须与 `zh-CN.ts` 完全一致（含占位符）。
 5. `lib/storefront-preferences.ts`：在 `locales` 映射中加入新字典（类型会报错）。
 6. `lib/i18n/error-messages/<locale>.ts`：补齐全部错误码；在 `error-messages/index.ts` 注册（类型会报错）。
-7. `lib/i18n/seo.ts`、`lib/i18n/payment-providers.ts`、`lib/i18n/category-names.ts`：分别补 SEO 兜底文案、支付渠道默认名、默认分类标签（均为 `Record<StorefrontLocale, ...>`，类型会报错）。
+7. `lib/i18n/seo.ts`、`lib/i18n/category-names.ts`：分别补 SEO 兜底文案、默认分类标签（均为 `Record<StorefrontLocale, ...>`，类型会报错）。
 8. `lib/i18n/localized-text.ts` 的 `buildLocalizedText*()` 与 `server/catalog/public.ts` 的 `categoryNameMap()`：返回的是 `LocalizedText`，漏 key 会编译报错。
 
 #### 2. 内容翻译的读写（不会报错，需手动补）

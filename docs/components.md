@@ -227,26 +227,6 @@ import PaymentSettingsLayout from "@/components/admin/PaymentSettingsLayout.vue"
 </PaymentSettingsLayout>
 ```
 
-### `PaymentUrlFields`
-
-导入：
-
-```ts
-import PaymentUrlFields from "@/components/admin/PaymentUrlFields.vue";
-```
-
-支付渠道配置弹窗中的回调地址与返回地址字段：按站点地址生成固定路径、提供复制按钮与平台说明，缺少站点地址时给出提示。
-
-| Prop | 说明 |
-| --- | --- |
-| `provider` | 支付渠道标识，用于区分 Stripe、HashPay 等平台说明 |
-| `show-notify` | 是否显示回调地址字段 |
-| `notify-url` / `return-url` | 当前保存的回调地址与返回地址 |
-| `site-url` | 站点公开地址；为空时提示先配置站点地址 |
-| `errors` | 字段错误映射，可选 |
-
-事件：`update:notify-url`、`update:return-url`。
-
 ### `JsonFormFields`
 
 导入：

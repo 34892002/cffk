@@ -28,7 +28,7 @@ export type EpayConfig = {
   merchantPrivateKey: string;
   /** Platform public key used to verify responses and notifications, only used when signType is RSA. */
   platformPublicKey: string;
-  epayChannels: Array<"alipay" | "wxpay">;
+  epayChannels: Array<"alipay" | "wxpay" | "qqpay">;
   notifyUrl: string;
   returnUrl: string;
 };
@@ -204,7 +204,7 @@ export function parseEpayConfig(json: string): EpayConfig {
     key: signType === "MD5" ? requireString(value.key, "key") : optionalString(value.key),
     merchantPrivateKey: signType === "RSA" ? requireString(value.merchantPrivateKey, "merchantPrivateKey") : optionalString(value.merchantPrivateKey),
     platformPublicKey: signType === "RSA" ? requireString(value.platformPublicKey, "platformPublicKey") : optionalString(value.platformPublicKey),
-    epayChannels: requireStringArray(value.epayChannels, "epayChannels", ["alipay", "wxpay"], 1) as EpayConfig["epayChannels"],
+    epayChannels: requireStringArray(value.epayChannels, "epayChannels", ["alipay", "wxpay", "qqpay"], 1) as EpayConfig["epayChannels"],
     notifyUrl: requirePaymentUrl(value.notifyUrl, "notifyUrl", true),
     returnUrl: requirePaymentUrl(value.returnUrl, "returnUrl", true),
   };

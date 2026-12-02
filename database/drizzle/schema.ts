@@ -145,6 +145,7 @@ export const productV2 = sqliteTable(
 
     purchaseNote: text("purchaseNote"),
     customFieldsJson: text("customFieldsJson"),
+    paymentProviderIdsJson: text("paymentProviderIdsJson"),
     createdAt,
     updatedAt,
   },
@@ -245,6 +246,8 @@ export const order = sqliteTable(
     contactEmailNormalized: text("contactEmailNormalized"),
     buyerNote: text("buyerNote"),
     customFieldsJson: text("customFieldsJson"),
+    paymentProviderId: integer("paymentProviderId"),
+    paymentProviderNameSnapshot: text("paymentProviderNameSnapshot"),
     locale: text("locale"),
     addressSnapshotJson: text("addressSnapshotJson"),
     paymentProvider: text("paymentProvider").notNull(),
@@ -320,6 +323,7 @@ export const paymentAttempt = sqliteTable(
     id: integer("id").primaryKey({ autoIncrement: true }),
     orderId: integer("orderId").notNull().references(() => order.id, { onDelete: "cascade" }),
     provider: text("provider").notNull(),
+    paymentProviderId: integer("paymentProviderId"),
     channel: text("channel"),
     paymentOrderNo: text("paymentOrderNo"),
     status: text("status", { enum: ["CREATING", "PENDING", "PAID", "FAILED"] }).notNull().default("CREATING"),
@@ -373,7 +377,10 @@ export const paymentProvider = sqliteTable(
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
     provider: text("provider").notNull(),
+    instanceKey: text("instanceKey").notNull(),
     name: text("name").notNull(),
+    displayName: text("displayName").notNull(),
+    displayNameTranslationsJson: text("displayNameTranslationsJson"),
     isEnabled: integer("isEnabled", { mode: "boolean" }).notNull().default(false),
     sort: integer("sort").notNull().default(0),
     configJson: text("configJson").notNull(),
@@ -381,7 +388,8 @@ export const paymentProvider = sqliteTable(
     updatedAt,
   },
   (table) => [
-    uniqueIndex("paymentProvider_provider_unique").on(table.provider),
+    uniqueIndex("paymentProvider_instanceKey_unique").on(table.instanceKey),
+    index("paymentProvider_provider_idx").on(table.provider),
     index("paymentProvider_enabled_sort_idx").on(table.isEnabled, table.sort),
   ],
 );

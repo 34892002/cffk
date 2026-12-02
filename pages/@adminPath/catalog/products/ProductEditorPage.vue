@@ -80,6 +80,16 @@
               <p v-else class="rounded-md border border-dashed p-3 text-xs text-muted-foreground">尚未配置自定义字段。</p>
               <Button type="button" variant="outline" size="sm" :disabled="saving" @click="customFieldsDialogOpen = true">{{ customFields.length ? "编辑自定义表单" : "配置自定义表单" }}</Button>
             </FieldSet>
+            <FieldSeparator />
+            <FieldSet class="gap-3">
+              <FieldLegend>收款渠道</FieldLegend>
+              <FieldDescription>默认使用全站启用渠道，也可以只允许这个商品使用部分渠道。</FieldDescription>
+              <div class="rounded-md border p-3">
+                <p class="text-sm font-medium">{{ paymentChannelsSummary }}</p>
+                <p v-if="paymentChannelsWarning" class="mt-1 text-xs text-orange-600 dark:text-orange-400">当前没有可用的收款渠道，买家将无法下单。</p>
+              </div>
+              <Button type="button" variant="outline" size="sm" :disabled="saving" @click="paymentChannelsDialogOpen = true">配置收款渠道</Button>
+            </FieldSet>
           </FieldGroup>
         </aside>
       </div>
@@ -88,6 +98,7 @@
 
     <MediaPickerDialog v-model:open="mediaPickerOpen" @select="setFieldValue('coverImage', $event)" />
     <ProductCustomFieldsDialog v-model="customFields" v-model:open="customFieldsDialogOpen" />
+    <ProductPaymentChannelsDialog v-model="paymentProviderIds" v-model:open="paymentChannelsDialogOpen" :options="paymentProviderOptions" />
 
     <Dialog v-model:open="deliveryChangeDialogOpen">
       <DialogContent class="sm:max-w-md">
@@ -129,8 +140,10 @@ import type { CustomFieldConfig, CustomFieldOption } from "@/lib/custom-fields";
 import type { ContentTranslations } from "@/lib/content-translations";
 import { runTelefunc } from "@/lib/telefunc-client";
 import { onDeleteProductSku, onGetCatalogAdminData, onGetProductAdminDetail, onSaveProduct, onSaveProductSku, onSaveSupplierProductPresentation } from "@/server/catalog/admin.telefunc";
+import { onGetPaymentProviders } from "@/server/payment/admin.telefunc";
 import ProductRichTextEditor from "./ProductRichTextEditor.vue";
 import ProductCustomFieldsDialog from "./ProductCustomFieldsDialog.vue";
+import ProductPaymentChannelsDialog, { type PaymentChannelOption } from "./ProductPaymentChannelsDialog.vue";
 import { defaultProductForm, formToSaveInput, productDetailToForm, productFormSchema, slugifyProductName, type ProductDeliveryType, type ProductForm } from "./product-form";
 
 const props = defineProps<{ productId?: number }>();
@@ -146,9 +159,20 @@ type SkuDraft = Omit<ProductSkuSaveInput, "deliveryType"> & { fulfillmentSource?
 const skuDrafts = ref<SkuDraft[]>([]); const skuSaving = ref(false);
 const customFields = ref<CustomFieldConfig[]>([]);
 const customFieldsDialogOpen = ref(false);
+const paymentProviderIds = ref<number[] | null>(null);
+const paymentProviderOptions = ref<PaymentChannelOption[]>([]);
+const paymentChannelsDialogOpen = ref(false);
 const saving = ref(false); const loading = ref(false); const mediaPickerOpen = ref(false); const slugTouched = ref(Boolean(props.productId));
 const { values, handleSubmit, resetForm, setFieldValue } = useForm<ProductForm>({ validationSchema: toTypedSchema(productFormSchema), initialValues: defaultProductForm(), keepValuesOnUnmount: true });
 const activeCategories = computed(() => categories.value.filter((item) => item.status === "ACTIVE"));
+const enabledPaymentProviderOptions = computed(() => paymentProviderOptions.value.filter((option) => option.isEnabled));
+const availableSelectedPaymentProviders = computed(() => paymentProviderIds.value === null
+  ? enabledPaymentProviderOptions.value.length
+  : enabledPaymentProviderOptions.value.filter((option) => paymentProviderIds.value!.includes(option.id)).length);
+const paymentChannelsSummary = computed(() => paymentProviderIds.value === null
+  ? `全站默认（${enabledPaymentProviderOptions.value.length} 个启用渠道）`
+  : `自定义（${availableSelectedPaymentProviders.value} 个可用渠道）`);
+const paymentChannelsWarning = computed(() => enabledPaymentProviderOptions.value.length === 0 || (paymentProviderIds.value !== null && availableSelectedPaymentProviders.value === 0));
 const editing = computed(() => Boolean(props.productId));
 const isSupplierProduct = computed(() => skuDrafts.value.length > 0 && skuDrafts.value.every((sku) => sku.fulfillmentSource === "SUPPLIER"));
 
@@ -259,11 +283,11 @@ function confirmDeliveryTypeChange() {
 async function saveSku(sku: SkuDraft) { if (!props.productId) return; skuSaving.value = true; try { const input: ProductSkuSaveInput = { id: sku.id, productId: props.productId, name: sku.name, price: sku.price, status: sku.status, deliveryType: deliveryType.value, fixedDeliveryContent: sku.fixedDeliveryContent, physicalStock: toPhysicalStock(sku.physicalStock, deliveryType.value), minBuy: sku.minBuy, maxBuy: sku.maxBuy, sort: sku.sort, translations: { ...sku.translations } }; const saved = await runTelefunc(() => onSaveProductSku(input), { successMessage: sku.id ? "SKU 已保存。" : "SKU 已创建。" }); Object.assign(sku, { ...saved, clientKey: sku.clientKey, price: formatCentsAsYuan(saved.price), fixedDeliveryContent: saved.fixedDeliveryContent ?? "" }); } catch { /* runTelefunc 已显示统一错误提示。 */ } finally { skuSaving.value = false; } }
 async function removeSku(sku: SkuDraft) { if (!sku.id) return; skuSaving.value = true; try { await runTelefunc(() => onDeleteProductSku({ id: sku.id! }), { successMessage: "SKU 已删除。" }); skuDrafts.value = skuDrafts.value.filter((item) => item !== sku); } catch { /* runTelefunc 已显示统一错误提示。 */ } finally { skuSaving.value = false; } }
 function discardSku(sku: SkuDraft) { skuDrafts.value = skuDrafts.value.filter((item) => item !== sku); }
-async function load() { loading.value = true; try { const catalog = await runTelefunc(() => onGetCatalogAdminData()); categories.value = catalog.categories; if (props.productId) { const detail = await runTelefunc(() => onGetProductAdminDetail({ id: props.productId! })); resetForm({ values: productDetailToForm(detail.product) }); syncTranslations(detail.product.translations); customFields.value = detail.product.customFields ?? []; cardInventory.value = detail.cardInventory; deliveryType.value = detail.skus[0]?.deliveryType === "SUPPLIER" ? "CARD_AUTO" : detail.skus[0]?.deliveryType ?? "CARD_AUTO"; skuDrafts.value = detail.skus.map((sku) => ({ ...sku, productId: props.productId!, clientKey: `sku-${sku.id}`, fixedDeliveryContent: sku.fixedDeliveryContent ?? "", translations: { "zh-TW": { name: sku.translations?.["zh-TW"]?.name ?? "" }, "en-US": { name: sku.translations?.["en-US"]?.name ?? "" } } })); } else { resetForm({ values: defaultProductForm(activeCategories.value[0]?.id ?? null) }); syncTranslations(undefined); deliveryType.value = "CARD_AUTO"; skuDrafts.value = []; addSku(); } } catch { /* runTelefunc 已显示统一错误提示。 */ } finally { loading.value = false; } }
+async function load() { loading.value = true; try { const catalog = await runTelefunc(() => onGetCatalogAdminData()); categories.value = catalog.categories; try { const paymentData = await runTelefunc(() => onGetPaymentProviders()); paymentProviderOptions.value = paymentData.providers.map((provider) => ({ id: provider.id, name: provider.name, displayName: provider.displayName, providerTitle: provider.providerTitle, isEnabled: provider.isEnabled && provider.valid })); } catch { paymentProviderOptions.value = []; } if (props.productId) { const detail = await runTelefunc(() => onGetProductAdminDetail({ id: props.productId! })); resetForm({ values: productDetailToForm(detail.product) }); syncTranslations(detail.product.translations); customFields.value = detail.product.customFields ?? []; paymentProviderIds.value = detail.product.paymentProviderIds ?? null; cardInventory.value = detail.cardInventory; deliveryType.value = detail.skus[0]?.deliveryType === "SUPPLIER" ? "CARD_AUTO" : detail.skus[0]?.deliveryType ?? "CARD_AUTO"; skuDrafts.value = detail.skus.map((sku) => ({ ...sku, productId: props.productId!, clientKey: `sku-${sku.id}`, fixedDeliveryContent: sku.fixedDeliveryContent ?? "", translations: { "zh-TW": { name: sku.translations?.["zh-TW"]?.name ?? "" }, "en-US": { name: sku.translations?.["en-US"]?.name ?? "" } } })); } else { resetForm({ values: defaultProductForm(activeCategories.value[0]?.id ?? null) }); syncTranslations(undefined); deliveryType.value = "CARD_AUTO"; skuDrafts.value = []; paymentProviderIds.value = null; addSku(); } } catch { /* runTelefunc 已显示统一错误提示。 */ } finally { loading.value = false; } }
 const submit = handleSubmit(async (form) => { saving.value = true; try { if (isSupplierProduct.value && props.productId) {
-      await runTelefunc(() => onSaveSupplierProductPresentation({ id: props.productId!, categoryId: form.categoryId || null, name: form.name, slug: form.slug, subtitle: form.subtitle, coverImage: form.coverImage, description: form.description, purchaseNote: form.purchaseNote, status: form.status, sort: form.sort, translations: { ...translations }, skus: skuDrafts.value.map((sku) => ({ id: sku.id!, name: sku.name, price: sku.price, status: sku.status, sort: sku.sort })) }), { successMessage: "供应商商品已保存。" });
+      await runTelefunc(() => onSaveSupplierProductPresentation({ id: props.productId!, categoryId: form.categoryId || null, name: form.name, slug: form.slug, subtitle: form.subtitle, coverImage: form.coverImage, description: form.description, purchaseNote: form.purchaseNote, status: form.status, sort: form.sort, paymentProviderIds: paymentProviderIds.value, translations: { ...translations }, skus: skuDrafts.value.map((sku) => ({ id: sku.id!, name: sku.name, price: sku.price, status: sku.status, sort: sku.sort })) }), { successMessage: "供应商商品已保存。" });
     } else {
-      await runTelefunc(() => onSaveProduct(formToSaveInput(form, skuDrafts.value.map(({ id, productId: _productId, clientKey: _clientKey, fulfillmentSource: _fulfillmentSource, ...sku }) => ({ ...sku, deliveryType: deliveryType.value, physicalStock: toPhysicalStock(sku.physicalStock, deliveryType.value), ...(editing.value && id ? { id } : {}) })), deliveryType.value, { ...translations }, customFields.value)), { successMessage: props.productId ? "商品已保存。" : "商品已创建。" });
+      await runTelefunc(() => onSaveProduct(formToSaveInput(form, skuDrafts.value.map(({ id, productId: _productId, clientKey: _clientKey, fulfillmentSource: _fulfillmentSource, ...sku }) => ({ ...sku, deliveryType: deliveryType.value, physicalStock: toPhysicalStock(sku.physicalStock, deliveryType.value), ...(editing.value && id ? { id } : {}) })), deliveryType.value, { ...translations }, customFields.value, paymentProviderIds.value)), { successMessage: props.productId ? "商品已保存。" : "商品已创建。" });
     } goBack(); } catch { /* runTelefunc 已显示统一错误提示。 */ } finally { saving.value = false; } }, () => toast.error("请检查标记的必填项和输入格式。"));
 onMounted(load);
 </script>

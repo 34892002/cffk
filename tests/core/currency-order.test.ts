@@ -54,7 +54,7 @@ describe("currency snapshot on orders", () => {
     databases.push(context);
     seedUsdStore(context.sqlite);
     const now = Date.now();
-    context.sqlite.query("INSERT INTO paymentProvider (provider, name, isEnabled, sort, configJson, createdAt, updatedAt) VALUES ('ALIPAY', '支付宝', 1, 0, ?, ?, ?)").run(JSON.stringify({
+    context.sqlite.query("INSERT INTO paymentProvider (provider, instanceKey, name, displayName, isEnabled, sort, configJson, createdAt, updatedAt) VALUES ('ALIPAY', 'legacy_alipay_1', '支付宝', '支付宝', 1, 0, ?, ?, ?)").run(JSON.stringify({
       schemaVersion: 1,
       modes: ["web"],
       baseUrl: "https://openapi.alipay.com",

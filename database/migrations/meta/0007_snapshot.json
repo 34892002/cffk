@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "72db02c2-d53b-4416-8fdc-beab66a7b41e",
+  "id": "d15e76b4-0e34-487e-a224-34c6e00db5e7",
   "prevId": "7d85fb75-04d4-4feb-953a-6f1195fd8bc7",
   "tables": {
     "account": {
@@ -1159,6 +1159,20 @@
           "notNull": false,
           "autoincrement": false
         },
+        "paymentProviderId": {
+          "name": "paymentProviderId",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "paymentProviderNameSnapshot": {
+          "name": "paymentProviderNameSnapshot",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "locale": {
           "name": "locale",
           "type": "text",
@@ -1727,6 +1741,13 @@
           "notNull": true,
           "autoincrement": false
         },
+        "paymentProviderId": {
+          "name": "paymentProviderId",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "channel": {
           "name": "channel",
           "type": "text",
@@ -1936,11 +1957,32 @@
           "notNull": true,
           "autoincrement": false
         },
+        "instanceKey": {
+          "name": "instanceKey",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
         "name": {
           "name": "name",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
+          "autoincrement": false
+        },
+        "displayName": {
+          "name": "displayName",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "displayNameTranslationsJson": {
+          "name": "displayNameTranslationsJson",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
           "autoincrement": false
         },
         "isEnabled": {
@@ -1982,12 +2024,19 @@
         }
       },
       "indexes": {
-        "paymentProvider_provider_unique": {
-          "name": "paymentProvider_provider_unique",
+        "paymentProvider_instanceKey_unique": {
+          "name": "paymentProvider_instanceKey_unique",
+          "columns": [
+            "instanceKey"
+          ],
+          "isUnique": true
+        },
+        "paymentProvider_provider_idx": {
+          "name": "paymentProvider_provider_idx",
           "columns": [
             "provider"
           ],
-          "isUnique": true
+          "isUnique": false
         },
         "paymentProvider_enabled_sort_idx": {
           "name": "paymentProvider_enabled_sort_idx",
@@ -2246,6 +2295,13 @@
         },
         "customFieldsJson": {
           "name": "customFieldsJson",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "paymentProviderIdsJson": {
+          "name": "paymentProviderIdsJson",
           "type": "text",
           "primaryKey": false,
           "notNull": false,

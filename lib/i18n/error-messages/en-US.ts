@@ -174,6 +174,10 @@ export const enUSErrorMessages: Record<string, string> = {
 
   PAYMENT_PROVIDER_NAME_REQUIRED: "Enter the payment provider name.",
   PAYMENT_PROVIDER_NOT_FOUND: "The payment provider does not exist.",
+  PAYMENT_PROVIDER_DISPLAY_NAME_REQUIRED: "Enter the storefront display name.",
+  PAYMENT_PROVIDER_ID_INVALID: "The payment provider identifier is invalid.",
+  PRODUCT_PAYMENT_PROVIDER_REQUIRED: "Select at least one payment channel.",
+  PRODUCT_PAYMENT_PROVIDER_INVALID: "The payment channel selection is invalid.",
   PAYMENT_PROVIDER_NOT_AVAILABLE: "No payment method is currently available.",
   PAYMENT_PROVIDER_NOT_IMPLEMENTED: "This payment method is not implemented yet.",
   PAYMENT_ADAPTER_NOT_AVAILABLE: "The order still requires payment, but the current payment channel is unavailable.",

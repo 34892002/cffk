@@ -21,7 +21,7 @@ export type PaymentCreateInput = {
   productId: number;
   productSkuId: number;
   quantity: number;
-  paymentProvider: PaymentProviderKind;
+  paymentProviderId: number;
   paymentChannel?: PaymentChannel;
   contactType: "EMAIL" | "QQ" | "TELEGRAM" | "OTHER";
   contactValue?: string;

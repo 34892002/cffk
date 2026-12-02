@@ -5,6 +5,7 @@ import { appError } from "@/lib/app-error";
 import { slugify } from "@/lib/slugify";
 import { formatCentsAsYuan, parseAmountToCents } from "@/lib/payment-utils";
 import { normalizeCustomFieldConfig, parseCustomFieldConfig, serializeCustomFieldConfig } from "@/lib/custom-fields";
+import { normalizeProductPaymentProviderIds, parseProductPaymentProviderIds, serializeProductPaymentProviderIds } from "@/lib/product-payment-channels";
 import { CATEGORY_TRANSLATION_FIELDS, PRODUCT_TRANSLATION_FIELDS, SKU_TRANSLATION_FIELDS, normalizeContentTranslations, readContentTranslations, serializeContentTranslations, type ContentTranslation, type ContentTranslationLocale, type ContentTranslations } from "@/lib/content-translations";
 import { card, category, order, productV2, productSku, supplierBinding } from "@/database/drizzle/schema";
 import { assertSupplierSkuPublishable } from "@/server/supplier/eligibility";
@@ -163,9 +164,9 @@ async function internalOnGetProductAdminDetail(input: { id: number }) {
   const [inventory] = sku?.fulfillmentSource === "LOCAL" && sku.deliveryType === "CARD_AUTO"
     ? await db.select({ available: count() }).from(card).where(and(eq(card.productSkuId, sku.id), eq(card.status, "UNUSED")))
     : [];
-  const { translationsJson, customFieldsJson, ...product } = record;
+  const { translationsJson, customFieldsJson, paymentProviderIdsJson, ...product } = record;
   return {
-    product: { ...product, translations: readContentTranslations(translationsJson, PRODUCT_TRANSLATION_FIELDS), customFields: parseCustomFieldConfig(customFieldsJson) },
+    product: { ...product, translations: readContentTranslations(translationsJson, PRODUCT_TRANSLATION_FIELDS), customFields: parseCustomFieldConfig(customFieldsJson), paymentProviderIds: parseProductPaymentProviderIds(paymentProviderIdsJson) },
     skus: skus.map(({ translationsJson, ...item }) => ({ ...item, translations: readContentTranslations(translationsJson, SKU_TRANSLATION_FIELDS), price: formatCentsAsYuan(item.price) })),
     cardInventory: sku ? { available: inventory?.available ?? 0 } : null,
   };
@@ -251,6 +252,7 @@ async function internalOnSaveProduct(input: {
   manualDeliveryHint?: string;
   purchaseNote?: string;
   customFields?: unknown;
+  paymentProviderIds?: unknown;
   status: ProductStatus;
   sort: number;
   skus: ProductSkuInput[];
@@ -296,6 +298,7 @@ async function internalOnSaveProduct(input: {
   const categoryId = await resolveProductCategoryId(db, input.categoryId);
   const name = requiredText(input.name, "PRODUCT_NAME_REQUIRED", 120, "PRODUCT_NAME_TOO_LONG");
   const customFields = normalizeCustomFieldConfig(input.customFields);
+  const paymentProviderIds = normalizeProductPaymentProviderIds(input.paymentProviderIds);
   const values = {
     categoryId,
     name,
@@ -306,6 +309,7 @@ async function internalOnSaveProduct(input: {
     manualDeliveryHint: optionalText(input.manualDeliveryHint, 2_000, "PRODUCT_MANUAL_DELIVERY_HINT_INVALID"),
     purchaseNote: optionalText(input.purchaseNote, 2_000, "PRODUCT_PURCHASE_NOTE_INVALID"),
     customFieldsJson: serializeCustomFieldConfig(customFields),
+    paymentProviderIdsJson: serializeProductPaymentProviderIds(paymentProviderIds),
     translationsJson: serializeContentTranslations(normalizeProductTranslations(input.translations), PRODUCT_TRANSLATION_FIELDS),
     status: input.status,
     sort: nonNegativeInteger(input.sort, "PRODUCT_SORT_INVALID"),
@@ -432,6 +436,7 @@ async function internalOnSaveSupplierProductPresentation(input: {
   purchaseNote?: string;
   status: ProductStatus;
   sort: number;
+  paymentProviderIds?: unknown;
   translations?: ContentTranslations;
   skus: SupplierPresentationSkuInput[];
 }) {
@@ -451,6 +456,7 @@ async function internalOnSaveSupplierProductPresentation(input: {
   if (new Set(normalizedSkus.map((sku) => sku.name)).size !== normalizedSkus.length) appError("PRODUCT_SKU_NAME_CONFLICT");
   const categoryId = await resolveProductCategoryId(db, input.categoryId);
   const name = requiredText(input.name, "PRODUCT_NAME_REQUIRED", 120, "PRODUCT_NAME_TOO_LONG");
+  const paymentProviderIds = normalizeProductPaymentProviderIds(input.paymentProviderIds);
   const now = new Date();
   const enabledBindingRows = await db.select({ productSkuId: supplierBinding.productSkuId }).from(supplierBinding).where(and(inArray(supplierBinding.productSkuId, currentSkus.map((sku) => sku.id)), eq(supplierBinding.enabled, true)));
   const boundSkuIds = new Set(enabledBindingRows.map((row) => row.productSkuId));
@@ -465,7 +471,7 @@ async function internalOnSaveSupplierProductPresentation(input: {
     const status = input.status === "ACTIVE" && boundSkuIds.has(sku.id) ? "ACTIVE" : sku.status;
     await db.update(productSku).set({ name: sku.name, price: sku.price, status, sort: sku.sort, translationsJson: sku.translationsJson, updatedAt: now }).where(and(eq(productSku.id, sku.id), eq(productSku.productId, input.id)));
   }
-  const [saved] = await db.update(productV2).set({ categoryId, name, slug: resolveSlug(input.slug, name), subtitle: optionalText(input.subtitle, 300, "PRODUCT_SUBTITLE_INVALID"), coverImage: resolveCoverImage(input.coverImage), description: requiredText(input.description, "PRODUCT_DESCRIPTION_REQUIRED", 100_000, "PRODUCT_DESCRIPTION_TOO_LONG"), purchaseNote: optionalText(input.purchaseNote, 2_000, "PRODUCT_PURCHASE_NOTE_INVALID"), translationsJson: serializeContentTranslations(normalizeProductTranslations(input.translations), PRODUCT_TRANSLATION_FIELDS), status: input.status, sort: nonNegativeInteger(input.sort, "PRODUCT_SORT_INVALID"), updatedAt: now }).where(eq(productV2.id, input.id)).returning();
+  const [saved] = await db.update(productV2).set({ categoryId, name, slug: resolveSlug(input.slug, name), subtitle: optionalText(input.subtitle, 300, "PRODUCT_SUBTITLE_INVALID"), coverImage: resolveCoverImage(input.coverImage), description: requiredText(input.description, "PRODUCT_DESCRIPTION_REQUIRED", 100_000, "PRODUCT_DESCRIPTION_TOO_LONG"), purchaseNote: optionalText(input.purchaseNote, 2_000, "PRODUCT_PURCHASE_NOTE_INVALID"), paymentProviderIdsJson: serializeProductPaymentProviderIds(paymentProviderIds), translationsJson: serializeContentTranslations(normalizeProductTranslations(input.translations), PRODUCT_TRANSLATION_FIELDS), status: input.status, sort: nonNegativeInteger(input.sort, "PRODUCT_SORT_INVALID"), updatedAt: now }).where(eq(productV2.id, input.id)).returning();
   if (!saved) appError("PRODUCT_NOT_FOUND");
   return saved;
 }

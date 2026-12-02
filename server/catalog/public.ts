@@ -2,7 +2,8 @@ import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { card, category, productV2, productSku } from "@/database/drizzle/schema";
 import { CATEGORY_TRANSLATION_FIELDS, PRODUCT_TRANSLATION_FIELDS, SKU_TRANSLATION_FIELDS, readContentTranslations } from "@/lib/content-translations";
-import { buildPublicCustomFields, customFieldsFingerprint, parseCustomFieldConfig, type PublicCustomField } from "@/lib/custom-fields";
+import { customFieldsFingerprint, parseCustomFieldConfig, buildPublicCustomFields, type PublicCustomField } from "@/lib/custom-fields";
+import { parseProductPaymentProviderIds } from "@/lib/product-payment-channels";
 import { displayCategoryName } from "@/lib/i18n/category-names";
 import { buildLocalizedOptionalText, buildLocalizedText, type LocalizedNullableText, type LocalizedText } from "@/lib/i18n/localized-text";
 import { convertFromBaseMinor, formatMinor, type CurrencyCode } from "@/lib/money";
@@ -55,6 +56,7 @@ export type PublicProductDetail = PublicCatalog["products"][number] & {
   manualDeliveryHint: string | null;
   customFields: PublicCustomField[];
   customFieldsVersion: string;
+  paymentProviderIds: number[] | null;
   skus: PublicSku[];
 };
 
@@ -83,6 +85,7 @@ export async function getPublicProductDetail(database: D1Database, slug: string)
       description: productV2.description,
       purchaseNote: productV2.purchaseNote,
       customFieldsJson: productV2.customFieldsJson,
+      paymentProviderIdsJson: productV2.paymentProviderIdsJson,
       manualDeliveryHint: productV2.manualDeliveryHint,
       translationsJson: productV2.translationsJson,
       categoryName: category.name,
@@ -130,6 +133,7 @@ export async function getPublicProductDetail(database: D1Database, slug: string)
     manualDeliveryHint: item.manualDeliveryHint,
     customFields: buildPublicCustomFields(customFields),
     customFieldsVersion: customFieldsFingerprint(customFields),
+    paymentProviderIds: parseProductPaymentProviderIds(item.paymentProviderIdsJson),
     categoryName: item.categoryName === null ? null : categoryNameMap({ slug: item.categorySlug, name: item.categoryName, translationsJson: item.categoryTranslationsJson }),
     price: primary.price,
     priceMinor: primary.priceMinor,

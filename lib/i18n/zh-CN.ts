@@ -135,6 +135,7 @@ const messages = {
     purchaseInstructions: "购买说明",
     currentPrice: "当前价格",
     noPaymentMethod: "当前没有可用的支付方式，请稍后再试。",
+    noAvailablePaymentChannel: "该商品没有可用的支付渠道。",
     contactEmail: "联系邮箱",
     quantity: "购买数量",
     availableStock: "可用库存：{count}",
@@ -190,7 +191,7 @@ const messages = {
     clearAddressesFailed: "清空保存地址失败，请检查浏览器存储权限。",
     addressesCleared: "已清空浏览器保存的地址。",
     addressLoadFailed: "暂时无法读取已保存地址，请本次填写。",
-    paymentChannels: { web: "网页/H5", wap: "H5", faceToFace: "当面付", alipay: "支付宝", wxpay: "微信" },
+    paymentChannels: { web: "网页/H5", wap: "H5", faceToFace: "当面付", alipay: "支付宝", wxpay: "微信", qqpay: "QQ 钱包" },
   },
   checkout: {
     title: "订单支付",

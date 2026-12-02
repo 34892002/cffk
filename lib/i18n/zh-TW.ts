@@ -156,6 +156,7 @@ export default {
     purchaseInstructions: "購買說明",
     currentPrice: "目前價格",
     noPaymentMethod: "目前沒有可用的付款方式，請稍後再試。",
+    noAvailablePaymentChannel: "該商品沒有可用的付款管道。",
     contactEmail: "聯絡信箱",
     quantity: "購買數量",
     availableStock: "可用庫存：{count}",
@@ -226,7 +227,7 @@ export default {
     clearAddressesFailed: "清除已儲存地址失敗，請檢查瀏覽器儲存權限。",
     addressesCleared: "已清除瀏覽器儲存的地址。",
     addressLoadFailed: "暫時無法讀取已儲存地址，請本次填寫。",
-    paymentChannels: { web: "網頁/H5", wap: "H5", faceToFace: "當面付", alipay: "支付寶", wxpay: "微信" },
+    paymentChannels: { web: "網頁/H5", wap: "H5", faceToFace: "當面付", alipay: "支付寶", wxpay: "微信", qqpay: "QQ 錢包" },
   },
   checkout: {
     title: "訂單付款",

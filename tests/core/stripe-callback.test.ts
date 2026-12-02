@@ -32,7 +32,7 @@ function fixture() {
   const context = createTestDatabase();
   databases.push(context);
   const now = Date.now();
-  context.sqlite.query("INSERT INTO paymentProvider (provider,name,isEnabled,configJson,createdAt,updatedAt) VALUES ('STRIPE','Stripe',1,?,?,?) ON CONFLICT(provider) DO UPDATE SET configJson=excluded.configJson,isEnabled=1")
+  context.sqlite.query("INSERT INTO paymentProvider (provider,instanceKey,name,displayName,isEnabled,configJson,createdAt,updatedAt) VALUES ('STRIPE','legacy_stripe_1','Stripe','Stripe',1,?,?,?)")
     .run(JSON.stringify(config), now, now);
   context.sqlite.query("INSERT INTO [order] (orderNo,productNameSnapshot,unitPrice,quantity,amount,paymentProvider,deliveryTypeSnapshot,fixedDeliveryContentSnapshot,createdAt,updatedAt) VALUES (?, 'Fixture',800,1,800,'STRIPE','FIXED_CARD','FIXTURE-LICENSE',?,?)")
     .run(session.metadata.orderNo, now, now);
@@ -146,6 +146,14 @@ test("Stripe does not acknowledge a signed payload without an event type", async
   assert.deepEqual(context.order(), { paymentStatus: "UNPAID", deliveryStatus: "NOT_DELIVERED" });
 });
 
+test("Stripe resolves callbacks by instance key", async () => {
+  const context = fixture();
+  const input = signedInput("checkout.session.completed", session);
+  assert.equal((await context.service.handle("STRIPE", input, "missing_instance")).status, 400);
+  assert.equal((await context.service.handle("STRIPE", input, "legacy_stripe_1")).status, 200);
+  assert.deepEqual(context.order(), { paymentStatus: "PAID", deliveryStatus: "DELIVERED" });
+});
+
 test("Stripe preserves zero-decimal amounts when creating and querying sessions", async () => {
   const originalFetch = globalThis.fetch;
   let requestBody = new URLSearchParams();
@@ -187,11 +195,10 @@ for (const type of ["checkout.session.completed", "checkout.session.async_paymen
   });
 }
 
-test("Stripe rejects callbacks for a disabled provider", async () => {
+test("Stripe still confirms a paid callback after the provider is disabled", async () => {
   const context = fixture();
   context.sqlite.query("UPDATE paymentProvider SET isEnabled=0 WHERE provider='STRIPE'").run();
   const response = await context.service.handle("STRIPE", signedInput("checkout.session.completed", session));
-  assert.equal(response.status, 400);
-  assert.deepEqual(context.order(), { paymentStatus: "UNPAID", deliveryStatus: "NOT_DELIVERED" });
-  assert.deepEqual(context.notifications(), [{ verifyStatus: "FAILED", message: "PAYMENT_PROVIDER_NOT_AVAILABLE" }]);
+  assert.equal(response.status, 200);
+  assert.deepEqual(context.order(), { paymentStatus: "PAID", deliveryStatus: "DELIVERED" });
 });
