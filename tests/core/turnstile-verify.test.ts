@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 // @ts-expect-error Tests run with Bun, while this project intentionally omits Bun's global type package.
 import { afterEach, describe, test } from "bun:test";
-import { AppError } from "../../lib/app-error";
 import { verifyTurnstileToken } from "../../server/security/turnstile";
+import { captureRejectionCode } from "../helpers/assertions.ts";
 
 const originalFetch = globalThis.fetch;
 const configured = { TURNSTILE_SITE_KEY: "site", TURNSTILE_SECRET_KEY: "secret" };
@@ -10,15 +10,6 @@ const configured = { TURNSTILE_SITE_KEY: "site", TURNSTILE_SECRET_KEY: "secret" 
 afterEach(() => {
   globalThis.fetch = originalFetch;
 });
-
-async function errorCode(promise: Promise<unknown>) {
-  try {
-    await promise;
-    return null;
-  } catch (cause) {
-    return cause instanceof AppError ? cause.code : String(cause);
-  }
-}
 
 function jsonResponse(body: unknown) {
   return new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
@@ -34,8 +25,8 @@ describe("verifyTurnstileToken", () => {
 
   test("requires a token when Turnstile is enabled", async () => {
     globalThis.fetch = (async () => { throw new Error("should not fetch"); }) as typeof fetch;
-    assert.equal(await errorCode(verifyTurnstileToken(configured, undefined)), "TURNSTILE_REQUIRED");
-    assert.equal(await errorCode(verifyTurnstileToken(configured, "  ")), "TURNSTILE_REQUIRED");
+    assert.equal(await captureRejectionCode(() => verifyTurnstileToken(configured, undefined)), "TURNSTILE_REQUIRED");
+    assert.equal(await captureRejectionCode(() => verifyTurnstileToken(configured, "  ")), "TURNSTILE_REQUIRED");
   });
 
   test("accepts a verified token and posts it with the remote IP", async () => {
@@ -57,9 +48,9 @@ describe("verifyTurnstileToken", () => {
 
   test("rejects failed verification and network errors", async () => {
     globalThis.fetch = (async () => jsonResponse({ success: false })) as typeof fetch;
-    assert.equal(await errorCode(verifyTurnstileToken(configured, "token")), "TURNSTILE_FAILED");
+    assert.equal(await captureRejectionCode(() => verifyTurnstileToken(configured, "token")), "TURNSTILE_FAILED");
 
     globalThis.fetch = (async () => { throw new Error("network"); }) as typeof fetch;
-    assert.equal(await errorCode(verifyTurnstileToken(configured, "token")), "TURNSTILE_FAILED");
+    assert.equal(await captureRejectionCode(() => verifyTurnstileToken(configured, "token")), "TURNSTILE_FAILED");
   });
 });

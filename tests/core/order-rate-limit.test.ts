@@ -1,9 +1,6 @@
 import assert from "node:assert/strict";
 // @ts-expect-error Tests run with Bun, while this project intentionally omits Bun's global type package.
 import { describe, test } from "bun:test";
-// @ts-expect-error The test runs with Bun, while this project intentionally omits Bun's global type package.
-import { Database } from "bun:sqlite";
-import { AppError } from "../../lib/app-error";
 import { generateOrderNo } from "../../server/order/order-number";
 import {
   enforceOrderRequestRateLimit,
@@ -11,42 +8,8 @@ import {
   orderRequestIdentity,
   orderRequestLimit,
 } from "../../server/order/rate-limit";
-
-function sqliteD1Database() {
-  const sqlite = new Database(":memory:");
-  sqlite.run(`
-    CREATE TABLE orderRequestRateLimit (
-      keyHash TEXT PRIMARY KEY NOT NULL,
-      requestCount INTEGER DEFAULT 1 NOT NULL,
-      expiresAt INTEGER NOT NULL,
-      createdAt INTEGER NOT NULL,
-      updatedAt INTEGER NOT NULL
-    )
-  `);
-  const database = {
-    prepare(sql: string) {
-      return {
-        bind(...values: unknown[]) {
-          return {
-            async first<T>() {
-              return sqlite.query(sql).get(...values) as T | null;
-            },
-          };
-        },
-      };
-    },
-  };
-  return { database: database as unknown as D1Database, close: () => sqlite.close() };
-}
-
-async function errorCode(operation: () => Promise<unknown>) {
-  try {
-    await operation();
-    return null;
-  } catch (cause) {
-    return cause instanceof AppError ? cause.code : null;
-  }
-}
+import { captureRejectionCode } from "../helpers/assertions.ts";
+import { createTestDatabase } from "../helpers/sqlite-d1.ts";
 
 describe("public order request rate limiting", () => {
   test("uses separate guest and account limits per action", () => {
@@ -54,6 +17,7 @@ describe("public order request rate limiting", () => {
     assert.equal(orderRequestLimit("RESUME", false), 3);
     assert.equal(orderRequestLimit("RECOVERY", false), 3);
     assert.equal(orderRequestLimit("PREVIEW_DISCOUNT", false), 20);
+    assert.equal(orderRequestLimit("PREVIEW_DISCOUNT", true), 60);
     assert.equal(orderRequestLimit("CREATE_PAYMENT", false), 10);
     assert.equal(orderRequestLimit("QUERY", true), 60);
     assert.equal(orderRequestLimit("RESUME", true), 10);
@@ -73,7 +37,7 @@ describe("public order request rate limiting", () => {
   });
 
   test("rejects after the guest limit and resets an expired window", async () => {
-    const { database, close } = sqliteD1Database();
+    const { database, close } = createTestDatabase();
     const base = new Date("2026-08-13T00:00:00.000Z");
     const input = { action: "RESUME" as const, userId: null, clientIp: "203.0.113.8" };
 
@@ -82,7 +46,7 @@ describe("public order request rate limiting", () => {
         await enforceOrderRequestRateLimit(database, { ...input, now: base });
       }
       assert.equal(
-        await errorCode(() => enforceOrderRequestRateLimit(database, { ...input, now: base })),
+        await captureRejectionCode(() => enforceOrderRequestRateLimit(database, { ...input, now: base })),
         "ORDER_QUERY_RATE_LIMITED",
       );
 
@@ -96,7 +60,7 @@ describe("public order request rate limiting", () => {
   });
 
   test("caps order creation bursts per requester", async () => {
-    const { database, close } = sqliteD1Database();
+    const { database, close } = createTestDatabase();
     const base = new Date("2026-08-13T00:00:00.000Z");
     const input = { action: "CREATE_PAYMENT" as const, userId: null, clientIp: "203.0.113.10" };
 
@@ -105,7 +69,7 @@ describe("public order request rate limiting", () => {
         await enforceOrderRequestRateLimit(database, { ...input, now: base });
       }
       assert.equal(
-        await errorCode(() => enforceOrderRequestRateLimit(database, { ...input, now: base })),
+        await captureRejectionCode(() => enforceOrderRequestRateLimit(database, { ...input, now: base })),
         "ORDER_QUERY_RATE_LIMITED",
       );
     } finally {

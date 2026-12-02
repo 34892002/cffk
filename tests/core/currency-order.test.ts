@@ -3,8 +3,9 @@ import { afterEach, describe, expect, test } from "bun:test";
 // @ts-expect-error Tests run with Bun, while this project intentionally omits Bun's global type package.
 import type { Database } from "bun:sqlite";
 import { createOrder, getOrderForQuery } from "../../server/order/service.ts";
-import { getEnabledPaymentProviders, getPaymentProvider } from "@/server/payment/config";
+import { getEnabledPaymentProviders, getPaymentProviderByInstanceKey } from "@/server/payment/config";
 import { getSiteSettings, invalidateSiteSettings } from "@/server/site/public-settings";
+import { seedProduct, seedSiteSettings } from "../helpers/fixtures.ts";
 import { createTestDatabase } from "../helpers/sqlite-d1.ts";
 
 const databases: Array<ReturnType<typeof createTestDatabase>> = [];
@@ -15,13 +16,9 @@ afterEach(() => {
 });
 
 function seedUsdStore(sqlite: Database) {
-  const now = Date.now();
-  sqlite.query("INSERT INTO siteSetting (id, siteName, siteUrl, registrationEnabled, timezone, currency, exchangeRate, createdAt, updatedAt) VALUES (1, 'USD Shop', 'https://shop.example.com', 1, 'Asia/Shanghai', 'USD', 0.149, ?, ?)").run(now, now);
-  sqlite.query("INSERT INTO product_v2 (name, slug, status, sort, createdAt, updatedAt) VALUES ('USD product', 'usd-product', 'ACTIVE', 0, ?, ?)").run(now, now);
-  const product = sqlite.query("SELECT id FROM product_v2 WHERE slug = 'usd-product'").get() as { id: number };
-  sqlite.query("INSERT INTO productSku (productId, name, price, status, deliveryType, fixedDeliveryContent, minBuy, maxBuy, sort, createdAt, updatedAt) VALUES (?, 'Default', 1000, 'ACTIVE', 'FIXED_CARD', 'LICENSE-USD-001', 1, 1, 0, ?, ?)")
-    .run(product.id, now, now);
-  return { productId: product.id, productSkuId: (sqlite.query("SELECT id FROM productSku WHERE productId = ?").get(product.id) as { id: number }).id };
+  seedSiteSettings(sqlite, { siteName: "USD Shop", siteUrl: "https://shop.example.com", registrationEnabled: true, currency: "USD", exchangeRate: 0.149 });
+  const { productId, skuId } = seedProduct(sqlite, { name: "USD product", slug: "usd-product", sku: { price: 1000, fixedDeliveryContent: "LICENSE-USD-001" } });
+  return { productId, productSkuId: skuId };
 }
 
 describe("currency snapshot on orders", () => {
@@ -73,7 +70,7 @@ describe("currency snapshot on orders", () => {
     expect((await getSiteSettings(context.database)).currency).toBe("CNY");
     const stored = context.sqlite.query("SELECT provider, configJson FROM paymentProvider").get();
     expect(stored).toMatchObject({ provider: "ALIPAY" });
-    expect((await getPaymentProvider(context.database, "ALIPAY"))?.configStatus).toBe("valid");
+    expect((await getPaymentProviderByInstanceKey(context.database, "legacy_alipay_1"))?.configStatus).toBe("valid");
     expect((await getEnabledPaymentProviders(context.database)).map((item) => item.provider)).toContain("ALIPAY");
   });
 });

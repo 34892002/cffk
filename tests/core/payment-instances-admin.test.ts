@@ -14,13 +14,13 @@ import {
 } from "../../server/payment/admin.telefunc.ts";
 import { getEnabledPaymentProviders } from "../../server/payment/config.ts";
 import { createTestDatabase } from "../helpers/sqlite-d1.ts";
+import { seedSiteSettings } from "../helpers/fixtures.ts";
 
 describe("payment instance admin service", () => {
   test("creates, duplicates, toggles and deletes instances", async () => {
     const context = createTestDatabase();
     try {
-      const now = Date.now();
-      context.sqlite.query("INSERT INTO siteSetting (id, siteName, siteUrl, registrationEnabled, timezone, createdAt, updatedAt) VALUES (1, 'Shop', 'https://shop.example.com', 0, 'Asia/Shanghai', ?, ?)").run(now, now);
+      seedSiteSettings(context.sqlite, { siteUrl: "https://shop.example.com" });
       provideTelefuncContext({ env: { DB: context.database }, user: { id: "root" }, isAdmin: true });
 
       const definitions = await onGetPaymentProviderDefinitions();

@@ -16,6 +16,7 @@ import {
   type CustomFieldConfig,
 } from "../../lib/custom-fields.ts";
 import { createOrder } from "../../server/order/service.ts";
+import { seedProduct } from "../helpers/fixtures.ts";
 import { createTestDatabase } from "../helpers/sqlite-d1.ts";
 
 function field(id: string, label: string, required = false): CustomFieldConfig {
@@ -244,11 +245,7 @@ describe("custom field order integration", () => {
   test("stores a localized snapshot and rejects a stale form version", async () => {
     const context = createTestDatabase();
     try {
-      const now = Date.now();
-      context.sqlite.query("INSERT INTO product_v2 (name, slug, status, sort, createdAt, updatedAt) VALUES ('Form product', 'form-product', 'ACTIVE', 0, ?, ?)").run(now, now);
-      const product = context.sqlite.query("SELECT id FROM product_v2 WHERE slug = 'form-product'").get() as { id: number };
-      context.sqlite.query("INSERT INTO productSku (productId, name, price, status, deliveryType, fixedDeliveryContent, minBuy, maxBuy, sort, createdAt, updatedAt) VALUES (?, 'Default', 100, 'ACTIVE', 'FIXED_CARD', 'FIXED-CONTENT', 1, 1, 0, ?, ?)").run(product.id, now, now);
-      const sku = context.sqlite.query("SELECT id FROM productSku WHERE productId = ?").get(product.id) as { id: number };
+      const { productId, skuId } = seedProduct(context.sqlite, { name: "Form product", slug: "form-product", sku: { price: 100, fixedDeliveryContent: "FIXED-CONTENT" } });
 
       const config = normalizeCustomFieldConfig([
         { id: "cf_invite", type: "text", label: "邀请链接", required: true, pattern: "^https?://" },
@@ -262,11 +259,11 @@ describe("custom field order integration", () => {
           translations: { "en-US": { label: "Region", "option.opt_hk": "HK/MO/TW" } },
         },
       ]);
-      context.sqlite.query("UPDATE product_v2 SET customFieldsJson = ? WHERE id = ?").run(serializeCustomFieldConfig(config), product.id);
+      context.sqlite.query("UPDATE product_v2 SET customFieldsJson = ? WHERE id = ?").run(serializeCustomFieldConfig(config), productId);
       const version = customFieldsFingerprint(config);
       const input = {
-        productId: product.id,
-        productSkuId: sku.id,
+        productId,
+        productSkuId: skuId,
         quantity: 1,
         paymentProvider: "ALIPAY" as const,
         contactType: "EMAIL" as const,

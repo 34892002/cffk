@@ -2,20 +2,13 @@
 import { describe, expect, test } from "bun:test";
 // @ts-expect-error Tests run with Bun, while this project intentionally omits Bun's global type package.
 import { Database } from "bun:sqlite";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-
-function applyMigration(sqlite: Database, migrationName: string) {
-  const path = fileURLToPath(new URL(`../../database/migrations/${migrationName}`, import.meta.url));
-  const statements = readFileSync(path, "utf8").split("--> statement-breakpoint").map((value) => value.trim()).filter(Boolean);
-  for (const statement of statements) sqlite.run(statement);
-}
+import { applyMigrationFiles } from "../helpers/sqlite-d1.ts";
 
 describe("legacy product migration", () => {
   test("migrates historical orders, cards, reservations, and foreign keys", () => {
     const sqlite = new Database(":memory:");
     sqlite.run("PRAGMA foreign_keys = ON");
-    applyMigration(sqlite, "0000_initial.sql");
+    applyMigrationFiles(sqlite, ["0000_initial.sql"]);
     const now = Date.now();
 
     sqlite.query("INSERT INTO product (id, name, slug, price, status, deliveryType, fixedDeliveryContent, physicalStock, minBuy, maxBuy, createdAt, updatedAt) VALUES (7, 'Legacy', 'legacy', 1250, 'ACTIVE', 'CARD_AUTO', NULL, 10, 1, 5, ?, ?)").run(now, now);
@@ -36,7 +29,7 @@ describe("legacy product migration", () => {
     const paidOrder = sqlite.query("SELECT id FROM `order` WHERE orderNo = 'old-paid'").get() as { id: number };
     sqlite.query("INSERT INTO orderDelivery (orderId, deliveryType, attemptToken, status, createdAt) VALUES (?, 'CARD_AUTO', 'legacy-token', 'SUCCESS', ?)").run(paidOrder.id, now);
 
-    applyMigration(sqlite, "0001_flowery_doomsday.sql");
+    applyMigrationFiles(sqlite, ["0001_flowery_doomsday.sql"]);
 
     expect(sqlite.query("SELECT id, name, slug FROM product_v2 WHERE id = 7").get()).toEqual({ id: 7, name: "Legacy", slug: "legacy" });
     expect(sqlite.query("SELECT price, deliveryType, physicalStock, minBuy, maxBuy FROM productSku WHERE productId = 7").get()).toEqual({ price: 1250, deliveryType: "CARD_AUTO", physicalStock: 13, minBuy: 1, maxBuy: 5 });

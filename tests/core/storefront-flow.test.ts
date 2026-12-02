@@ -5,6 +5,7 @@ import type { Database } from "bun:sqlite";
 import { processOrderEvents } from "../../server/email/order-events.ts";
 import { createOrder, confirmOrderPayment, getOrderForQuery } from "../../server/order/service.ts";
 import { renderPushMessageTemplate } from "../../server/push/service.ts";
+import { seedProduct, seedSiteSettings } from "../helpers/fixtures.ts";
 import { createTestDatabase } from "../helpers/sqlite-d1.ts";
 
 type FlowIdentity = {
@@ -31,12 +32,13 @@ function insertFixtures(sqlite: Database, identity: FlowIdentity) {
     sqlite.query("INSERT INTO user (id, name, email, emailVerified, twoFactorEnabled, createdAt, updatedAt) VALUES (?, ?, ?, 1, 0, ?, ?)")
       .run(identity.ownerUserId, identity.name, identity.email, now, now);
   }
-  sqlite.query("INSERT INTO siteSetting (id, siteName, siteUrl, registrationEnabled, timezone, createdAt, updatedAt) VALUES (1, 'Core Shop', 'https://shop.example.com', 1, 'Asia/Shanghai', ?, ?)").run(now, now);
-  sqlite.query("INSERT INTO product_v2 (name, slug, status, sort, translationsJson, createdAt, updatedAt) VALUES ('Core product', ?, 'ACTIVE', 0, ?, ?, ?)")
-    .run(`core-${identity.ownerUserId ?? "guest"}`, JSON.stringify({ "en-US": { name: "Core product EN" } }), now, now);
-  const product = sqlite.query("SELECT id FROM product_v2 WHERE slug = ?").get(`core-${identity.ownerUserId ?? "guest"}`) as { id: number };
-  sqlite.query("INSERT INTO productSku (productId, name, price, status, deliveryType, fixedDeliveryContent, minBuy, maxBuy, sort, createdAt, updatedAt) VALUES (?, 'Default', 1000, 'ACTIVE', 'FIXED_CARD', 'LICENSE-CORE-001', 1, 1, 0, ?, ?)")
-    .run(product.id, now, now);
+  seedSiteSettings(sqlite, { siteName: "Core Shop", siteUrl: "https://shop.example.com", registrationEnabled: true });
+  seedProduct(sqlite, {
+    name: "Core product",
+    slug: `core-${identity.ownerUserId ?? "guest"}`,
+    translationsJson: JSON.stringify({ "en-US": { name: "Core product EN" } }),
+    sku: { price: 1000, fixedDeliveryContent: "LICENSE-CORE-001" },
+  });
   sqlite.query("INSERT INTO discountCode (code, type, value, usedCount, reservedCount, isActive, createdAt, updatedAt) VALUES (?, 'FIXED', 1000, 0, 0, 1, ?, ?)")
     .run(`FREE-${(identity.ownerUserId ?? "GUEST").toUpperCase()}`, now, now);
   sqlite.query("INSERT INTO pushChannelConfig (channel, provider, name, isEnabled, configJson, createdAt, updatedAt) VALUES ('EMAIL', 'CLOUDFLARE', 'Test Email', 1, ?, ?, ?)")

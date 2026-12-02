@@ -3,9 +3,10 @@ import assert from "node:assert/strict";
 import { afterEach, describe, test } from "bun:test";
 // @ts-expect-error Tests run with Bun, while this project intentionally omits Bun's global type package.
 import type { Database } from "bun:sqlite";
-import { AppError } from "../../lib/app-error";
 import { createOrder } from "../../server/order/service.ts";
 import { pruneGuestOrderRecoveryChallenges, sendGuestOrderRecoveryCode } from "../../server/order/recovery-service.ts";
+import { captureRejectionCode } from "../helpers/assertions.ts";
+import { seedProduct, seedSiteSettings } from "../helpers/fixtures.ts";
 import { createTestDatabase } from "../helpers/sqlite-d1.ts";
 
 const databases: Array<ReturnType<typeof createTestDatabase>> = [];
@@ -17,16 +18,14 @@ afterEach(() => {
 type SentEmail = { to: string; subject: string; text?: string };
 
 function seed(sqlite: Database) {
+  seedSiteSettings(sqlite, { siteName: "Core Shop", siteUrl: "https://shop.example.com", registrationEnabled: true });
+  const { productId } = seedProduct(sqlite, { name: "Core product", slug: "core-product", sku: { price: 1000, fixedDeliveryContent: "LICENSE-001" } });
   const now = Date.now();
-  sqlite.query("INSERT INTO siteSetting (id, siteName, siteUrl, registrationEnabled, timezone, createdAt, updatedAt) VALUES (1, 'Core Shop', 'https://shop.example.com', 1, 'Asia/Shanghai', ?, ?)").run(now, now);
-  sqlite.query("INSERT INTO product_v2 (name, slug, status, sort, createdAt, updatedAt) VALUES ('Core product', 'core-product', 'ACTIVE', 0, ?, ?)").run(now, now);
-  const product = sqlite.query("SELECT id FROM product_v2 WHERE slug = 'core-product'").get() as { id: number };
-  sqlite.query("INSERT INTO productSku (productId, name, price, status, deliveryType, fixedDeliveryContent, minBuy, maxBuy, sort, createdAt, updatedAt) VALUES (?, 'Default', 1000, 'ACTIVE', 'FIXED_CARD', 'LICENSE-001', 1, 1, 0, ?, ?)").run(product.id, now, now);
   sqlite.query("INSERT INTO pushChannelConfig (channel, provider, name, isEnabled, configJson, createdAt, updatedAt) VALUES ('EMAIL', 'CLOUDFLARE', 'Test Email', 1, ?, ?, ?)")
     .run(JSON.stringify({ schemaVersion: 1, kind: "cloudflare", from: "shop@example.com" }), now, now);
   sqlite.query("INSERT INTO emailTemplate (scene, name, templateJson, createdAt, updatedAt) VALUES ('GUEST_ORDER_RECOVERY', 'Recovery', ?, ?, ?)")
     .run(JSON.stringify({ schemaVersion: 1, format: "text", subject: "{{siteName}} verification", body: "{{code}} valid for {{expiresMinutes}} minutes" }), now, now);
-  return product;
+  return { id: productId };
 }
 
 function newContext() {
@@ -48,15 +47,6 @@ function sendContext(database: D1Database, sent: SentEmail[]) {
       },
     },
   };
-}
-
-async function errorCode(operation: () => Promise<unknown>) {
-  try {
-    await operation();
-    return null;
-  } catch (cause) {
-    return cause instanceof AppError ? cause.code : String(cause);
-  }
 }
 
 async function addGuestOrder(context: ReturnType<typeof createTestDatabase>, productId: number, email: string) {
@@ -93,7 +83,7 @@ describe("guest order recovery code delivery", () => {
     const delivery = sendContext(context.database, []);
 
     await sendGuestOrderRecoveryCode({ email: "nobody@example.com" }, delivery);
-    assert.equal(await errorCode(() => sendGuestOrderRecoveryCode({ email: "nobody@example.com" }, delivery)), "OTP_RATE_LIMITED");
+    assert.equal(await captureRejectionCode(() => sendGuestOrderRecoveryCode({ email: "nobody@example.com" }, delivery)), "OTP_RATE_LIMITED");
   });
 
   test("rate limits repeat sends for emails that own orders the same way", async () => {
@@ -102,7 +92,7 @@ describe("guest order recovery code delivery", () => {
     const delivery = sendContext(context.database, []);
 
     await sendGuestOrderRecoveryCode({ email: "buyer@example.com" }, delivery);
-    assert.equal(await errorCode(() => sendGuestOrderRecoveryCode({ email: "buyer@example.com" }, delivery)), "OTP_RATE_LIMITED");
+    assert.equal(await captureRejectionCode(() => sendGuestOrderRecoveryCode({ email: "buyer@example.com" }, delivery)), "OTP_RATE_LIMITED");
   });
 
   test("sends a code when the email owns a guest order", async () => {
