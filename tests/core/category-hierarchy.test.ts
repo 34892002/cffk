@@ -20,6 +20,24 @@ function addProduct(context: ReturnType<typeof createTestDatabase>, categoryId: 
 }
 
 describe("two-level category hierarchy", () => {
+  test("hides the default category from the storefront", async () => {
+    const context = createTestDatabase();
+    try {
+      const now = Date.now();
+      context.sqlite.query("INSERT INTO category (name, slug, status, sort, createdAt, updatedAt) VALUES ('默认分类', 'default', 'ACTIVE', 0, ?, ?)").run(now, now);
+      const fallback = context.sqlite.query("SELECT id FROM category WHERE slug = 'default'").get() as { id: number };
+      addProduct(context, fallback.id, "fallback-product");
+
+      const catalog = await getPublicCatalog(context.database);
+      expect(catalog.categories.some((item) => item.slug === "default")).toBe(false);
+      const product = catalog.products.find((item) => item.slug === "fallback-product");
+      expect(product?.categoryId).toBe(fallback.id);
+      expect(product?.categoryName).toBeNull();
+    } finally {
+      context.close();
+    }
+  });
+
   test("rejects third level, keeps hierarchy order, and scopes products by parent", async () => {
     const context = createTestDatabase();
     try {

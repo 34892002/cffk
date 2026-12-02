@@ -189,7 +189,9 @@ export async function getPublicCatalog(database: D1Database): Promise<PublicCata
 
   const categoryIds = [...new Set(products.flatMap((item) => (item.categoryId === null ? [] : [item.categoryId])))];
   const activeCategoryById = new Map(categories.map((item) => [item.id, item]));
-  const categoryNameById = new Map(categories.map((item) => [item.id, categoryNameMap(item)]));
+  // The default category is an admin fallback bucket, not a storefront filter:
+  // its products stay reachable through "All" without a dedicated chip or badge.
+  const categoryNameById = new Map(categories.filter((item) => item.slug !== "default").map((item) => [item.id, categoryNameMap(item)]));
   // Categories are listed only when they contain products, plus the parent of
   // every such category so the storefront can render the two-level chips.
   const visibleCategoryIds = new Set(categoryIds);
@@ -214,7 +216,7 @@ export async function getPublicCatalog(database: D1Database): Promise<PublicCata
   const cardStockBySkuId = new Map(cardStockRows.map((item) => [item.productSkuId, item.availableStock]));
 
   return {
-    categories: orderCategoryHierarchy(categories).flatMap((item) => visibleCategoryIds.has(item.id)
+    categories: orderCategoryHierarchy(categories).flatMap((item) => visibleCategoryIds.has(item.id) && item.slug !== "default"
       ? [{
           id: item.id,
           name: categoryNameById.get(item.id)!,
