@@ -119,6 +119,7 @@ export const zhCNErrorMessages: Record<string, string> = {
   EMAIL_TEMPLATE_NOT_FOUND: "消息模板不存在。",
   EMAIL_TEMPLATE_CONFIG_UNAVAILABLE: "内置消息模板配置缺失，请先执行数据库种子初始化。",
   EMAIL_TEMPLATE_INVALID: "消息模板内容无效，请填写标题和正文。",
+  EMAIL_TEMPLATE_FORMAT_INVALID: "消息模板格式无效，只支持文本或 HTML。",
   EMAIL_TEMPLATE_VARIABLE_INVALID: "变量名只能包含字母、数字、点、下划线或连字符。",
   EMAIL_TEMPLATE_NOT_AVAILABLE: "请先启用 TEST 消息模板。",
   EMAIL_SEND_FAILED: "邮件发送失败，请检查 Provider 和 Worker 配置。",

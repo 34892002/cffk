@@ -91,10 +91,12 @@ export type EmailTemplateContent = {
   body: string;
 };
 
+export type EmailTemplateFormat = "text" | "html";
+
 export type EmailTemplateConfig = {
   subject: string;
   body: string;
-  format: "text";
+  format: EmailTemplateFormat;
   variables?: string[];
   translations?: Partial<Record<StorefrontLocale, EmailTemplateContent>>;
 };
@@ -374,12 +376,13 @@ export function parseEmailTemplateConfig(json: string): EmailTemplateConfig {
     throw new Error("Invalid configuration: variables must be an array of strings");
   }
 
-  if (value.format !== "text") throw new Error("Invalid configuration: format must be text");
+  if (value.format !== undefined && value.format !== "text" && value.format !== "html") throw new Error("Invalid configuration: format must be text or html");
+  const format: EmailTemplateFormat = value.format === "html" ? "html" : "text";
   const translations = parseEmailTemplateTranslations(value.translations);
   return {
     subject: normalizeTemplateText(requireString(value.subject, "subject")),
     body: normalizeTemplateText(requireString(value.body, "body")),
-    format: "text",
+    format,
     ...(variables ? { variables } : {}),
     ...(translations ? { translations } : {}),
   };

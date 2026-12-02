@@ -9,7 +9,7 @@ import { formatCustomFieldsText, parseCustomFieldSnapshot } from "@/lib/custom-f
 import { parseEmailProviderConfigForKind, type EmailProviderKind } from "@/server/push/provider-definitions";
 import { parseThirdPartyProviderConfig, sendThirdPartyPush } from "@/server/push/third-party-provider";
 import { parseTelegramProviderConfig, sendTelegramPush } from "@/server/push/telegram-provider";
-import { buildSmtpMessage, buildSmtpTransport, parseEmailApiSuccessResponse, PUSH_MAX_ATTEMPTS, pushRetryDelayMs, renderPushTemplate, smtpSendError } from "@/lib/push-utils";
+import { buildSmtpMessage, buildSmtpTransport, htmlToText, parseEmailApiSuccessResponse, PUSH_MAX_ATTEMPTS, pushRetryDelayMs, renderPushTemplate, smtpSendError } from "@/lib/push-utils";
 import { sanitizeDatabaseLogText } from "@/server/database-log-sanitizer";
 
 import type { PushChannel, PushDispatchInput, PushDispatchResult, PushRecipient } from "./types";
@@ -227,7 +227,8 @@ export async function renderPushMessageTemplate(database: D1Database, input: Pic
   const localized = input.locale && input.locale !== defaultStorefrontLocale ? template.translations?.[input.locale] : undefined;
   return {
     title: renderPushTemplate(localized?.subject ?? template.subject, input.variables),
-    content: renderPushTemplate(localized?.body ?? template.body, input.variables),
+    content: renderPushTemplate(localized?.body ?? template.body, input.variables, template.format),
+    format: template.format,
   };
 }
 
@@ -246,7 +247,9 @@ async function sendEmail(database: D1Database, runtime: Runtime, input: PushDisp
   try {
     if (providerRecord.provider !== "API" && providerRecord.provider !== "SMTP" && providerRecord.provider !== "CLOUDFLARE") throw new Error("EMAIL_PROVIDER_INVALID");
     const provider = parseEmailProviderConfigForKind(providerRecord.provider as EmailProviderKind, providerRecord.configJson);
-    const { title: subject, content: body } = await renderPushMessageTemplate(database, input);
+    const { title: subject, content: body, format } = await renderPushMessageTemplate(database, input);
+    const textBody = format === "html" ? htmlToText(body) : body;
+    const bodyParts = format === "html" ? { html: body, text: textBody } : { text: body };
     let result: { messageId?: string };
     if (provider.kind === "cloudflare") {
       const sender = runtime.EMAIL;
@@ -256,7 +259,7 @@ async function sendEmail(database: D1Database, runtime: Runtime, input: PushDisp
           to: recipient,
           from: provider.fromName ? { email: provider.from, name: provider.fromName } : provider.from,
           subject,
-          text: body,
+          ...bodyParts,
           ...(provider.replyTo ? { replyTo: provider.replyTo } : {}),
         });
       } catch (cause) {
@@ -267,7 +270,10 @@ async function sendEmail(database: D1Database, runtime: Runtime, input: PushDisp
       const endpoint = provider.apiProvider === "RESEND" ? `${provider.endpoint.replace(/\/+$/, "")}/emails` : provider.endpoint;
       const headers: Record<string, string> = provider.apiProvider === "RESEND" ? { Authorization: `Bearer ${apiKey}`, "content-type": "application/json" } : { "api-key": apiKey, "content-type": "application/json" };
       const from = provider.fromName ? `${provider.fromName} <${provider.from}>` : provider.from;
-      const response = await postEmailApi(endpoint, headers, JSON.stringify(provider.apiProvider === "RESEND" ? { from, to: [recipient], ...(provider.replyTo ? { reply_to: provider.replyTo } : {}), subject, text: body } : { sender: { email: provider.from, ...(provider.fromName ? { name: provider.fromName } : {}) }, to: [{ email: recipient }], ...(provider.replyTo ? { replyTo: { email: provider.replyTo } } : {}), subject, textContent: body }), provider.timeoutMs ?? DEFAULT_API_TIMEOUT_MS);
+      const payload = provider.apiProvider === "RESEND"
+        ? { from, to: [recipient], ...(provider.replyTo ? { reply_to: provider.replyTo } : {}), subject, ...(format === "html" ? { html: body, text: textBody } : { text: body }) }
+        : { sender: { email: provider.from, ...(provider.fromName ? { name: provider.fromName } : {}) }, to: [{ email: recipient }], ...(provider.replyTo ? { replyTo: { email: provider.replyTo } } : {}), subject, ...(format === "html" ? { htmlContent: body, textContent: textBody } : { textContent: body }) };
+      const response = await postEmailApi(endpoint, headers, JSON.stringify(payload), provider.timeoutMs ?? DEFAULT_API_TIMEOUT_MS);
       if (!response.ok) throw new Error(response.status === 429 || response.status >= 500 ? "EMAIL_SEND_RETRYABLE" : "EMAIL_SEND_FAILED");
       result = parseEmailApiSuccessResponse(await response.text());
     } else {
@@ -275,7 +281,7 @@ async function sendEmail(database: D1Database, runtime: Runtime, input: PushDisp
       try {
         await WorkerMailer.send(
           buildSmtpTransport(provider),
-          buildSmtpMessage({ from: provider.from, fromName: provider.fromName, to: recipient, replyTo: provider.replyTo, subject, body }),
+          buildSmtpMessage({ from: provider.from, fromName: provider.fromName, to: recipient, replyTo: provider.replyTo, subject, ...bodyParts }),
         );
       } catch (cause) {
         throw new Error(smtpSendError(cause));
@@ -309,7 +315,8 @@ export async function sendWechat(database: D1Database, input: PushDispatchInput,
   await db.update(pushLog).set({ channelConfigId: providerRecord.id, provider: providerRecord.provider, updatedAt: new Date() }).where(eq(pushLog.id, taskId));
   try {
     const message = await renderPushMessageTemplate(database, input);
-    const result = await sendThirdPartyPush(parseThirdPartyProviderConfig(providerRecord.configJson), message);
+    const content = message.format === "html" ? htmlToText(message.content) : message.content;
+    const result = await sendThirdPartyPush(parseThirdPartyProviderConfig(providerRecord.configJson), { title: message.title, content });
     await writeResult(database, taskId, "SUCCESS", attemptCount, { provider: providerRecord.provider, subject: message.title, messageId: result.messageId });
     return { channel: "WECHAT", recipient, status: "SUCCESS", messageId: result.messageId };
   } catch (cause) {
@@ -337,7 +344,8 @@ export async function sendTelegram(database: D1Database, input: PushDispatchInpu
   await db.update(pushLog).set({ channelConfigId: providerRecord.id, provider: providerRecord.provider, updatedAt: new Date() }).where(eq(pushLog.id, taskId));
   try {
     const message = await renderPushMessageTemplate(database, input);
-    const result = await sendTelegramPush(parseTelegramProviderConfig(providerRecord.configJson), message);
+    const content = message.format === "html" ? htmlToText(message.content) : message.content;
+    const result = await sendTelegramPush(parseTelegramProviderConfig(providerRecord.configJson), { title: message.title, content });
     await writeResult(database, taskId, "SUCCESS", attemptCount, { provider: providerRecord.provider, subject: message.title, messageId: result.messageId });
     return { channel: "TELEGRAM", recipient, status: "SUCCESS", messageId: result.messageId };
   } catch (cause) {

@@ -119,6 +119,7 @@ export const zhTWErrorMessages: Record<string, string> = {
   EMAIL_TEMPLATE_NOT_FOUND: "訊息範本不存在。",
   EMAIL_TEMPLATE_CONFIG_UNAVAILABLE: "內建訊息範本設定缺失，請先執行資料庫種子初始化。",
   EMAIL_TEMPLATE_INVALID: "訊息範本內容無效，請填寫標題和內文。",
+  EMAIL_TEMPLATE_FORMAT_INVALID: "訊息範本格式無效，只支援純文字或 HTML。",
   EMAIL_TEMPLATE_VARIABLE_INVALID: "變數名稱只能包含英文字母、數字、點、底線或連字號。",
   EMAIL_TEMPLATE_NOT_AVAILABLE: "請先啟用 TEST 訊息範本。",
   EMAIL_SEND_FAILED: "郵件寄送失敗，請檢查 Provider 和 Worker 設定。",

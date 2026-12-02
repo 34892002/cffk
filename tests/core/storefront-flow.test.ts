@@ -134,9 +134,9 @@ describe("core storefront flows", () => {
     );
     const variables = { siteName: "Core Shop", orderNo: "CFFK1" };
 
-    expect(await renderPushMessageTemplate(context.database, { scene: "ORDER_PAID", variables, locale: "en-US" })).toEqual({ title: "[Core Shop] Order CFFK1 paid", content: "Body CFFK1" });
-    expect(await renderPushMessageTemplate(context.database, { scene: "ORDER_PAID", variables, locale: "zh-TW" })).toEqual({ title: "[Core Shop] 訂單 CFFK1 付款成功", content: "主體 CFFK1" });
-    expect(await renderPushMessageTemplate(context.database, { scene: "ORDER_PAID", variables, locale: "zh-CN" })).toEqual({ title: "[Core Shop] 订单 CFFK1 支付成功", content: "主体 CFFK1" });
-    expect(await renderPushMessageTemplate(context.database, { scene: "ORDER_PAID", variables })).toEqual({ title: "[Core Shop] 订单 CFFK1 支付成功", content: "主体 CFFK1" });
+    expect(await renderPushMessageTemplate(context.database, { scene: "ORDER_PAID", variables, locale: "en-US" })).toEqual({ title: "[Core Shop] Order CFFK1 paid", content: "Body CFFK1", format: "text" });
+    expect(await renderPushMessageTemplate(context.database, { scene: "ORDER_PAID", variables, locale: "zh-TW" })).toEqual({ title: "[Core Shop] 訂單 CFFK1 付款成功", content: "主體 CFFK1", format: "text" });
+    expect(await renderPushMessageTemplate(context.database, { scene: "ORDER_PAID", variables, locale: "zh-CN" })).toEqual({ title: "[Core Shop] 订单 CFFK1 支付成功", content: "主体 CFFK1", format: "text" });
+    expect(await renderPushMessageTemplate(context.database, { scene: "ORDER_PAID", variables })).toEqual({ title: "[Core Shop] 订单 CFFK1 支付成功", content: "主体 CFFK1", format: "text" });
   });
 });

@@ -616,6 +616,8 @@ return body.data;
 
 消息模板以简体中文为默认正文，`templateJson.translations` 保存 `zh-TW` / `en-US` 版本；客户消息按收件人语言选择，管理员消息固定简体中文。模板新增语言时必须在后台“推送管理 → 消息模板”中编辑，不得在代码里硬编码第二套文案。
 
+`templateJson.format` 为 `text`（默认）或 `html`，对整个模板的所有语言生效。HTML 模式下正文是管理员编写的可信 HTML，`{{变量}}` 的值由 `renderPushTemplate()` 自动做 HTML 转义并把换行转换为 `<br>`；电子邮件按 HTML 发送并附带 `htmlToText()` 生成的纯文本回退，微信三方与 Telegram 只发送该纯文本，避免把标签原样发出去。
+
 ## 7. 新功能完成前检查
 
 验证强度必须与改动范围和风险匹配，禁止每次小改动都机械执行完整生产构建：

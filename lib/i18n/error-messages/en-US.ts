@@ -119,6 +119,7 @@ export const enUSErrorMessages: Record<string, string> = {
   EMAIL_TEMPLATE_NOT_FOUND: "The message template does not exist.",
   EMAIL_TEMPLATE_CONFIG_UNAVAILABLE: "The built-in message templates are missing. Run the database seed first.",
   EMAIL_TEMPLATE_INVALID: "The message template is invalid. Enter a subject and body.",
+  EMAIL_TEMPLATE_FORMAT_INVALID: "The message template format is invalid. Use text or HTML.",
   EMAIL_TEMPLATE_VARIABLE_INVALID: "Variable names may only contain letters, digits, dots, underscores, or hyphens.",
   EMAIL_TEMPLATE_NOT_AVAILABLE: "Enable the TEST message template first.",
   EMAIL_SEND_FAILED: "The email could not be sent. Check the provider and Worker configuration.",
