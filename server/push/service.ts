@@ -5,6 +5,7 @@ import { parseEmailTemplateConfig } from "@/lib/config-schemas";
 import { defaultStorefrontLocale, isStorefrontLocale } from "@/lib/i18n/locale";
 import { SITE_TRANSLATION_FIELDS, localizeContentText, readContentTranslations } from "@/lib/content-translations";
 import { formatMinor, isCurrencyCode } from "@/lib/money";
+import { formatCustomFieldsText, parseCustomFieldSnapshot } from "@/lib/custom-fields";
 import { parseEmailProviderConfigForKind, type EmailProviderKind } from "@/server/push/provider-definitions";
 import { parseThirdPartyProviderConfig, sendThirdPartyPush } from "@/server/push/third-party-provider";
 import { parseTelegramProviderConfig, sendTelegramPush } from "@/server/push/telegram-provider";
@@ -473,7 +474,7 @@ export function orderQueryUrl(siteUrl: string | null | undefined, orderNo: strin
 export async function orderPushVariables(database: D1Database, orderId: number) {
   const db = createDrizzleDb(database);
   const [[record], [settings], deliveries] = await Promise.all([
-    db.select({ orderNo: order.orderNo, ownerUserId: order.ownerUserId, contactEmail: order.contactValue, productName: order.productNameSnapshot, quantity: order.quantity, amount: order.amount, currency: order.currency, buyerNote: order.buyerNote, locale: order.locale }).from(order).where(eq(order.id, orderId)).limit(1),
+    db.select({ orderNo: order.orderNo, ownerUserId: order.ownerUserId, contactEmail: order.contactValue, productName: order.productNameSnapshot, quantity: order.quantity, amount: order.amount, currency: order.currency, buyerNote: order.buyerNote, customFieldsJson: order.customFieldsJson, locale: order.locale }).from(order).where(eq(order.id, orderId)).limit(1),
     db.select({ siteName: siteSetting.siteName, siteUrl: siteSetting.siteUrl, footerText: siteSetting.footerText, supportContact: siteSetting.supportContact, translationsJson: siteSetting.translationsJson }).from(siteSetting).where(eq(siteSetting.id, 1)).limit(1),
     db.select({ contentSnapshot: orderDelivery.contentSnapshot }).from(orderDelivery).where(and(eq(orderDelivery.orderId, orderId), eq(orderDelivery.status, "SUCCESS"))),
   ]);
@@ -485,6 +486,6 @@ export async function orderPushVariables(database: D1Database, orderId: number) 
   const formattedAmount = formatMinor(record.amount, isCurrencyCode(record.currency) ? record.currency : "CNY", "zh-CN");
   return {
     locale,
-    variables: { siteName: settings?.siteName || "CFFK", orderNo: record.orderNo, contactEmail: record.contactEmail || notProvided, productName: record.productName, quantity: record.quantity, amount: locale === "zh-CN" ? formattedAmount : `${formattedAmount} ${isCurrencyCode(record.currency) ? record.currency : "CNY"}`, buyerNote: record.buyerNote || none, deliveryItems: deliveryItemsFromSnapshots(deliveries.flatMap((item) => item.contentSnapshot ? [item.contentSnapshot] : [])), queryUrl: orderQueryUrl(settings?.siteUrl, record.orderNo, record.ownerUserId), footerText: localizeContentText(settings?.footerText, siteTranslations, locale, "footerText") || "", supportContact: localizeContentText(settings?.supportContact, siteTranslations, locale, "supportContact") || "" },
+    variables: { siteName: settings?.siteName || "CFFK", orderNo: record.orderNo, contactEmail: record.contactEmail || notProvided, productName: record.productName, quantity: record.quantity, amount: locale === "zh-CN" ? formattedAmount : `${formattedAmount} ${isCurrencyCode(record.currency) ? record.currency : "CNY"}`, buyerNote: record.buyerNote || none, customFields: formatCustomFieldsText(parseCustomFieldSnapshot(record.customFieldsJson), none, locale), deliveryItems: deliveryItemsFromSnapshots(deliveries.flatMap((item) => item.contentSnapshot ? [item.contentSnapshot] : [])), queryUrl: orderQueryUrl(settings?.siteUrl, record.orderNo, record.ownerUserId), footerText: localizeContentText(settings?.footerText, siteTranslations, locale, "footerText") || "", supportContact: localizeContentText(settings?.supportContact, siteTranslations, locale, "supportContact") || "" },
   };
 }

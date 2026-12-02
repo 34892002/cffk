@@ -114,6 +114,15 @@
                       <dt class="text-xs text-muted-foreground">买家备注</dt>
                       <dd class="mt-1 whitespace-pre-wrap wrap-break-word">{{ detail.order.buyerNote || "无" }}</dd>
                     </div>
+                    <div v-if="detail.order.customFields.length" class="mt-5 min-w-0 border-t pt-5">
+                      <dt class="text-xs text-muted-foreground">买家填写信息</dt>
+                      <dd class="mt-2 grid gap-3">
+                        <div v-for="field in detail.order.customFields" :key="field.id" class="min-w-0">
+                          <p class="text-xs text-muted-foreground">{{ field.label }}</p>
+                          <p class="mt-1 whitespace-pre-wrap wrap-break-word">{{ field.displayValue ?? field.value }}</p>
+                        </div>
+                      </dd>
+                    </div>
                   </dl>
                 </CardContent>
               </Card>

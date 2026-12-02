@@ -4,6 +4,7 @@ import { requireAdmin } from "@/server/telefunc-context";
 import { appError } from "@/lib/app-error";
 import { slugify } from "@/lib/slugify";
 import { formatCentsAsYuan, parseAmountToCents } from "@/lib/payment-utils";
+import { normalizeCustomFieldConfig, parseCustomFieldConfig, serializeCustomFieldConfig } from "@/lib/custom-fields";
 import { CATEGORY_TRANSLATION_FIELDS, PRODUCT_TRANSLATION_FIELDS, SKU_TRANSLATION_FIELDS, normalizeContentTranslations, readContentTranslations, serializeContentTranslations, type ContentTranslation, type ContentTranslationLocale, type ContentTranslations } from "@/lib/content-translations";
 import { card, category, order, productV2, productSku, supplierBinding } from "@/database/drizzle/schema";
 import { assertSupplierSkuPublishable } from "@/server/supplier/eligibility";
@@ -162,9 +163,9 @@ async function internalOnGetProductAdminDetail(input: { id: number }) {
   const [inventory] = sku?.fulfillmentSource === "LOCAL" && sku.deliveryType === "CARD_AUTO"
     ? await db.select({ available: count() }).from(card).where(and(eq(card.productSkuId, sku.id), eq(card.status, "UNUSED")))
     : [];
-  const { translationsJson, ...product } = record;
+  const { translationsJson, customFieldsJson, ...product } = record;
   return {
-    product: { ...product, translations: readContentTranslations(translationsJson, PRODUCT_TRANSLATION_FIELDS) },
+    product: { ...product, translations: readContentTranslations(translationsJson, PRODUCT_TRANSLATION_FIELDS), customFields: parseCustomFieldConfig(customFieldsJson) },
     skus: skus.map(({ translationsJson, ...item }) => ({ ...item, translations: readContentTranslations(translationsJson, SKU_TRANSLATION_FIELDS), price: formatCentsAsYuan(item.price) })),
     cardInventory: sku ? { available: inventory?.available ?? 0 } : null,
   };
@@ -249,6 +250,7 @@ async function internalOnSaveProduct(input: {
   description?: string;
   manualDeliveryHint?: string;
   purchaseNote?: string;
+  customFields?: unknown;
   status: ProductStatus;
   sort: number;
   skus: ProductSkuInput[];
@@ -293,6 +295,7 @@ async function internalOnSaveProduct(input: {
   if (input.categoryId !== null && (!Number.isInteger(input.categoryId) || input.categoryId <= 0)) appError("PRODUCT_CATEGORY_INVALID");
   const categoryId = await resolveProductCategoryId(db, input.categoryId);
   const name = requiredText(input.name, "PRODUCT_NAME_REQUIRED", 120, "PRODUCT_NAME_TOO_LONG");
+  const customFields = normalizeCustomFieldConfig(input.customFields);
   const values = {
     categoryId,
     name,
@@ -302,6 +305,7 @@ async function internalOnSaveProduct(input: {
     description: requiredText(input.description, "PRODUCT_DESCRIPTION_REQUIRED", 100_000, "PRODUCT_DESCRIPTION_TOO_LONG"),
     manualDeliveryHint: optionalText(input.manualDeliveryHint, 2_000, "PRODUCT_MANUAL_DELIVERY_HINT_INVALID"),
     purchaseNote: optionalText(input.purchaseNote, 2_000, "PRODUCT_PURCHASE_NOTE_INVALID"),
+    customFieldsJson: serializeCustomFieldConfig(customFields),
     translationsJson: serializeContentTranslations(normalizeProductTranslations(input.translations), PRODUCT_TRANSLATION_FIELDS),
     status: input.status,
     sort: nonNegativeInteger(input.sort, "PRODUCT_SORT_INVALID"),

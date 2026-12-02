@@ -3,7 +3,8 @@ import { createDrizzleDb } from "@/database/drizzle";
 import { automaticDeliveryJob, customerAddress, discountCode, order, orderDelivery, productV2, productSku, supplierOrder } from "@/database/drizzle/schema";
 import { getProductSku } from "@/server/catalog/sku";
 import { appError } from "@/lib/app-error";
-import { convertFromBaseMinor, convertToBaseMinor, formatMinor, isCurrencyCode, BASE_CURRENCY, type CurrencyCode } from "@/lib/money";
+import { BASE_CURRENCY, convertFromBaseMinor, convertToBaseMinor, formatMinor, isCurrencyCode, type CurrencyCode } from "@/lib/money";
+import { parseCustomFieldConfig, serializeCustomFieldSnapshot, validateCustomFieldValues } from "@/lib/custom-fields";
 import { getSiteSettings, storeCurrency, storeExchangeRate } from "@/server/site/public-settings";
 import { isJsonFormEmail } from "@/lib/json-form-values";
 import { normalizeOrderEmail } from "@/lib/local-orders";
@@ -36,6 +37,8 @@ export type CreateOrderInput = {
   contactType: ContactType;
   contactValue?: string;
   buyerNote?: string;
+  customFields?: Array<{ id: string; value: string }>;
+  customFieldsVersion?: string;
   locale?: StorefrontLocale;
   addressId?: number;
   address?: PaymentAddressInput;
@@ -134,6 +137,9 @@ export async function createOrder(database: D1Database, input: CreateOrderInput,
   const addressSnapshotJson = !isSupplier && sku.deliveryType === "EXPRESS"
     ? JSON.stringify(await resolveAddressSnapshot(db, input, ownerUserId))
     : null;
+  const customFieldsSnapshotJson = isSupplier
+    ? null
+    : serializeCustomFieldSnapshot(validateCustomFieldValues(parseCustomFieldConfig(item.customFieldsJson), input.customFields, input.customFieldsVersion, input.locale));
 
   const originalAmount = sku.price * quantity;
   let discountId: number | null = null;
@@ -167,9 +173,10 @@ export async function createOrder(database: D1Database, input: CreateOrderInput,
   const productNameSnapshot = localizeContentText(item.name, productTranslations, input.locale, "name") ?? item.name;
   const productSkuNameSnapshot = localizeContentText(sku.name, readContentTranslations(sku.translationsJson, SKU_TRANSLATION_FIELDS), input.locale, "name") ?? sku.name;
   const statements: D1PreparedStatement[] = [
-    database.prepare("INSERT INTO `order` (orderNo, ownerUserId, productId, productSkuId, productNameSnapshot, productSkuNameSnapshot, unitPrice, quantity, amount, currency, exchangeRate, baseAmount, contactType, contactValue, contactEmailNormalized, buyerNote, locale, addressSnapshotJson, paymentProvider, paymentChannel, fulfillmentSourceSnapshot, deliveryTypeSnapshot, fixedDeliveryContentSnapshot, physicalStockReserved, discountCodeId, discountCodeStr, originalAmount, discountAmount, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(
+    database.prepare("INSERT INTO `order` (orderNo, ownerUserId, productId, productSkuId, productNameSnapshot, productSkuNameSnapshot, unitPrice, quantity, amount, currency, exchangeRate, baseAmount, contactType, contactValue, contactEmailNormalized, buyerNote, customFieldsJson, locale, addressSnapshotJson, paymentProvider, paymentChannel, fulfillmentSourceSnapshot, deliveryTypeSnapshot, fixedDeliveryContentSnapshot, physicalStockReserved, discountCodeId, discountCodeStr, originalAmount, discountAmount, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(
       orderNo, ownerUserId, item.id, sku.id, productNameSnapshot, productSkuNameSnapshot, unitPrice, quantity, amount, currency, exchangeRate, baseAmount, input.contactType, contactValue,
       input.contactType === "EMAIL" ? normalizeOrderEmail(contactValue) : null, input.buyerNote?.trim() || null,
+      customFieldsSnapshotJson,
       input.locale ?? null,
       addressSnapshotJson, input.paymentProvider, paymentChannel, sku.fulfillmentSource, sku.deliveryType,
       sku.deliveryType === "FIXED_CARD" ? sku.fixedDeliveryContent!.trim() : null, reservePhysical ? 1 : 0,

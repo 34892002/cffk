@@ -2,6 +2,7 @@ import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { card, category, productV2, productSku } from "@/database/drizzle/schema";
 import { CATEGORY_TRANSLATION_FIELDS, PRODUCT_TRANSLATION_FIELDS, SKU_TRANSLATION_FIELDS, readContentTranslations } from "@/lib/content-translations";
+import { buildPublicCustomFields, customFieldsFingerprint, parseCustomFieldConfig, type PublicCustomField } from "@/lib/custom-fields";
 import { displayCategoryName } from "@/lib/i18n/category-names";
 import { buildLocalizedOptionalText, buildLocalizedText, type LocalizedNullableText, type LocalizedText } from "@/lib/i18n/localized-text";
 import { convertFromBaseMinor, formatMinor, type CurrencyCode } from "@/lib/money";
@@ -52,6 +53,8 @@ export type PublicProductDetail = PublicCatalog["products"][number] & {
   description: LocalizedNullableText;
   purchaseNote: string | null;
   manualDeliveryHint: string | null;
+  customFields: PublicCustomField[];
+  customFieldsVersion: string;
   skus: PublicSku[];
 };
 
@@ -79,6 +82,7 @@ export async function getPublicProductDetail(database: D1Database, slug: string)
       coverImage: productV2.coverImage,
       description: productV2.description,
       purchaseNote: productV2.purchaseNote,
+      customFieldsJson: productV2.customFieldsJson,
       manualDeliveryHint: productV2.manualDeliveryHint,
       translationsJson: productV2.translationsJson,
       categoryName: category.name,
@@ -112,6 +116,7 @@ export async function getPublicProductDetail(database: D1Database, slug: string)
   }));
   const primary = skus[0];
   if (!primary) return null;
+  const customFields = primary.deliveryType === "SUPPLIER" ? [] : parseCustomFieldConfig(item.customFieldsJson);
   const translations = readContentTranslations(item.translationsJson, PRODUCT_TRANSLATION_FIELDS);
   return {
     id: item.id,
@@ -123,6 +128,8 @@ export async function getPublicProductDetail(database: D1Database, slug: string)
     description: buildLocalizedOptionalText(item.description, translations, "description"),
     purchaseNote: item.purchaseNote,
     manualDeliveryHint: item.manualDeliveryHint,
+    customFields: buildPublicCustomFields(customFields),
+    customFieldsVersion: customFieldsFingerprint(customFields),
     categoryName: item.categoryName === null ? null : categoryNameMap({ slug: item.categorySlug, name: item.categoryName, translationsJson: item.categoryTranslationsJson }),
     price: primary.price,
     priceMinor: primary.priceMinor,

@@ -1,4 +1,5 @@
 import type { PaymentProviderKind, PaymentChannel } from "./registry";
+import type { CustomFieldValueInput } from "@/lib/custom-fields";
 
 export type AddressSnapshot = {
   version: 1;
@@ -25,6 +26,8 @@ export type PaymentCreateInput = {
   contactType: "EMAIL" | "QQ" | "TELEGRAM" | "OTHER";
   contactValue?: string;
   buyerNote?: string;
+  customFields?: CustomFieldValueInput[];
+  customFieldsVersion?: string;
   addressId?: number;
   address?: PaymentAddressInput;
   discountCode?: string;

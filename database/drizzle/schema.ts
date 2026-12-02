@@ -144,6 +144,7 @@ export const productV2 = sqliteTable(
     sort: integer("sort").notNull().default(0),
 
     purchaseNote: text("purchaseNote"),
+    customFieldsJson: text("customFieldsJson"),
     createdAt,
     updatedAt,
   },
@@ -243,6 +244,7 @@ export const order = sqliteTable(
     contactValue: text("contactValue"),
     contactEmailNormalized: text("contactEmailNormalized"),
     buyerNote: text("buyerNote"),
+    customFieldsJson: text("customFieldsJson"),
     locale: text("locale"),
     addressSnapshotJson: text("addressSnapshotJson"),
     paymentProvider: text("paymentProvider").notNull(),

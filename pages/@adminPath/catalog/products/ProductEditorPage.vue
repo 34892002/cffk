@@ -54,6 +54,32 @@
             <FieldSet class="gap-4"><FieldLegend>商品封面</FieldLegend><VeeField v-slot="{ componentField }" name="coverImage"><Field><FieldLabel for="product-cover">封面 URL</FieldLabel><div class="grid gap-2"><Input id="product-cover" v-bind="componentField" placeholder="/media/proxy/... 或外部图片 URL" /><Button type="button" variant="outline" @click="mediaPickerOpen = true">从媒体库选择</Button></div><img v-if="values.coverImage" :src="values.coverImage" alt="商品封面预览" class="aspect-video w-full rounded-md border object-cover" /></Field></VeeField></FieldSet>
             <FieldSeparator />
             <FieldSet class="gap-4"><FieldLegend>发布设置</FieldLegend><VeeField name="status"><Field><FieldLabel>状态</FieldLabel><Select v-model="status"><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="DRAFT">草稿</SelectItem><SelectItem value="ACTIVE">上架</SelectItem><SelectItem value="INACTIVE">下架</SelectItem></SelectContent></Select></Field></VeeField></FieldSet>
+            <FieldSeparator />
+            <FieldSet v-if="isSupplierProduct" class="gap-2">
+              <FieldLegend>自定义表单</FieldLegend>
+              <FieldDescription>上游商品不支持自定义表单</FieldDescription>
+            </FieldSet>
+            <FieldSet v-else class="gap-3">
+              <FieldLegend>自定义表单</FieldLegend>
+              <FieldDescription>购买时在备注下方展示这些输入框；填写内容会保存到订单，并随通知发送给管理员。</FieldDescription>
+              <div v-if="customFields.length" class="grid gap-3 rounded-md border p-3">
+                <div v-for="field in customFields" :key="field.id" class="grid gap-2">
+                  <span class="flex items-center gap-1 text-sm font-medium"><span v-if="field.required" class="text-destructive">*</span>{{ customFieldPreview(field, 'label') }}</span>
+                  <Select v-if="field.type === 'select'" disabled>
+                    <SelectTrigger class="w-full" :aria-label="customFieldPreview(field, 'label')"><SelectValue :placeholder="customFieldPreview(field, 'placeholder') || selectPlaceholderText" /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem v-for="option in field.options ?? []" :key="option.id" :value="option.id">{{ customFieldOptionPreview(field, option) }}</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <Input v-else-if="field.type === 'number'" type="number" disabled :placeholder="customFieldPreview(field, 'placeholder')" />
+                  <Input v-else disabled :placeholder="customFieldPreview(field, 'placeholder')" />
+                  <span v-if="field.type === 'select'" class="text-xs text-muted-foreground">选项：{{ customFieldOptionsPreview(field) }}</span>
+                  <span v-if="field.pattern" class="text-xs text-muted-foreground">校验：{{ field.pattern }}</span>
+                </div>
+              </div>
+              <p v-else class="rounded-md border border-dashed p-3 text-xs text-muted-foreground">尚未配置自定义字段。</p>
+              <Button type="button" variant="outline" size="sm" :disabled="saving" @click="customFieldsDialogOpen = true">{{ customFields.length ? "编辑自定义表单" : "配置自定义表单" }}</Button>
+            </FieldSet>
           </FieldGroup>
         </aside>
       </div>
@@ -61,6 +87,7 @@
     </form>
 
     <MediaPickerDialog v-model:open="mediaPickerOpen" @select="setFieldValue('coverImage', $event)" />
+    <ProductCustomFieldsDialog v-model="customFields" v-model:open="customFieldsDialogOpen" />
 
     <Dialog v-model:open="deliveryChangeDialogOpen">
       <DialogContent class="sm:max-w-md">
@@ -98,10 +125,12 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 
 import { formatCentsAsYuan } from "@/lib/payment-utils";
+import type { CustomFieldConfig, CustomFieldOption } from "@/lib/custom-fields";
 import type { ContentTranslations } from "@/lib/content-translations";
 import { runTelefunc } from "@/lib/telefunc-client";
 import { onDeleteProductSku, onGetCatalogAdminData, onGetProductAdminDetail, onSaveProduct, onSaveProductSku, onSaveSupplierProductPresentation } from "@/server/catalog/admin.telefunc";
 import ProductRichTextEditor from "./ProductRichTextEditor.vue";
+import ProductCustomFieldsDialog from "./ProductCustomFieldsDialog.vue";
 import { defaultProductForm, formToSaveInput, productDetailToForm, productFormSchema, slugifyProductName, type ProductDeliveryType, type ProductForm } from "./product-form";
 
 const props = defineProps<{ productId?: number }>();
@@ -115,6 +144,8 @@ type SkuDraftTranslations = Record<"zh-TW" | "en-US", { name: string }>;
 type ProductSkuSaveInput = { id?: number; productId: number; name: string; price: string; status: "ACTIVE" | "INACTIVE"; deliveryType: ProductDeliveryType; fixedDeliveryContent?: string; physicalStock: number | null; minBuy: number; maxBuy: number; sort: number; translations?: SkuDraftTranslations };
 type SkuDraft = Omit<ProductSkuSaveInput, "deliveryType"> & { fulfillmentSource?: "LOCAL" | "SUPPLIER"; deliveryType: ProductDeliveryType | "SUPPLIER"; clientKey: string; fixedDeliveryContent: string; translations: SkuDraftTranslations };
 const skuDrafts = ref<SkuDraft[]>([]); const skuSaving = ref(false);
+const customFields = ref<CustomFieldConfig[]>([]);
+const customFieldsDialogOpen = ref(false);
 const saving = ref(false); const loading = ref(false); const mediaPickerOpen = ref(false); const slugTouched = ref(Boolean(props.productId));
 const { values, handleSubmit, resetForm, setFieldValue } = useForm<ProductForm>({ validationSchema: toTypedSchema(productFormSchema), initialValues: defaultProductForm(), keepValuesOnUnmount: true });
 const activeCategories = computed(() => categories.value.filter((item) => item.status === "ACTIVE"));
@@ -137,6 +168,18 @@ const emptyTranslation: ProductTranslation = { name: "", subtitle: "", descripti
 const activeTranslation = computed(() => (editorLocale.value === "zh-CN" ? emptyTranslation : translations[editorLocale.value]));
 
 function localeLabel(locale: EditorLocale) { return localeOptions.find((item) => item.value === locale)?.label ?? locale; }
+function customFieldPreview(field: CustomFieldConfig, key: "label" | "placeholder") {
+  if (editorLocale.value === "zh-CN") return key === "label" ? field.label : field.placeholder ?? "";
+  return field.translations?.[editorLocale.value]?.[key]?.trim() || (key === "label" ? field.label : field.placeholder ?? "");
+}
+const selectPlaceholderText = computed(() => ({ "zh-CN": "请选择", "zh-TW": "請選擇", "en-US": "Please select" })[editorLocale.value]);
+function customFieldOptionPreview(field: CustomFieldConfig, option: CustomFieldOption) {
+  if (editorLocale.value === "zh-CN") return option.label;
+  return field.translations?.[editorLocale.value]?.[`option.${option.id}`]?.trim() || option.label;
+}
+function customFieldOptionsPreview(field: CustomFieldConfig) {
+  return (field.options ?? []).map((option) => customFieldOptionPreview(field, option)).join(" / ");
+}
 function setEditorLocale(next: unknown) {
   if (next !== "zh-CN" && next !== "zh-TW" && next !== "en-US") return;
   editorLocale.value = next;
@@ -216,11 +259,11 @@ function confirmDeliveryTypeChange() {
 async function saveSku(sku: SkuDraft) { if (!props.productId) return; skuSaving.value = true; try { const input: ProductSkuSaveInput = { id: sku.id, productId: props.productId, name: sku.name, price: sku.price, status: sku.status, deliveryType: deliveryType.value, fixedDeliveryContent: sku.fixedDeliveryContent, physicalStock: toPhysicalStock(sku.physicalStock, deliveryType.value), minBuy: sku.minBuy, maxBuy: sku.maxBuy, sort: sku.sort, translations: { ...sku.translations } }; const saved = await runTelefunc(() => onSaveProductSku(input), { successMessage: sku.id ? "SKU 已保存。" : "SKU 已创建。" }); Object.assign(sku, { ...saved, clientKey: sku.clientKey, price: formatCentsAsYuan(saved.price), fixedDeliveryContent: saved.fixedDeliveryContent ?? "" }); } catch { /* runTelefunc 已显示统一错误提示。 */ } finally { skuSaving.value = false; } }
 async function removeSku(sku: SkuDraft) { if (!sku.id) return; skuSaving.value = true; try { await runTelefunc(() => onDeleteProductSku({ id: sku.id! }), { successMessage: "SKU 已删除。" }); skuDrafts.value = skuDrafts.value.filter((item) => item !== sku); } catch { /* runTelefunc 已显示统一错误提示。 */ } finally { skuSaving.value = false; } }
 function discardSku(sku: SkuDraft) { skuDrafts.value = skuDrafts.value.filter((item) => item !== sku); }
-async function load() { loading.value = true; try { const catalog = await runTelefunc(() => onGetCatalogAdminData()); categories.value = catalog.categories; if (props.productId) { const detail = await runTelefunc(() => onGetProductAdminDetail({ id: props.productId! })); resetForm({ values: productDetailToForm(detail.product) }); syncTranslations(detail.product.translations); cardInventory.value = detail.cardInventory; deliveryType.value = detail.skus[0]?.deliveryType === "SUPPLIER" ? "CARD_AUTO" : detail.skus[0]?.deliveryType ?? "CARD_AUTO"; skuDrafts.value = detail.skus.map((sku) => ({ ...sku, productId: props.productId!, clientKey: `sku-${sku.id}`, fixedDeliveryContent: sku.fixedDeliveryContent ?? "", translations: { "zh-TW": { name: sku.translations?.["zh-TW"]?.name ?? "" }, "en-US": { name: sku.translations?.["en-US"]?.name ?? "" } } })); } else { resetForm({ values: defaultProductForm(activeCategories.value[0]?.id ?? null) }); syncTranslations(undefined); deliveryType.value = "CARD_AUTO"; skuDrafts.value = []; addSku(); } } catch { /* runTelefunc 已显示统一错误提示。 */ } finally { loading.value = false; } }
+async function load() { loading.value = true; try { const catalog = await runTelefunc(() => onGetCatalogAdminData()); categories.value = catalog.categories; if (props.productId) { const detail = await runTelefunc(() => onGetProductAdminDetail({ id: props.productId! })); resetForm({ values: productDetailToForm(detail.product) }); syncTranslations(detail.product.translations); customFields.value = detail.product.customFields ?? []; cardInventory.value = detail.cardInventory; deliveryType.value = detail.skus[0]?.deliveryType === "SUPPLIER" ? "CARD_AUTO" : detail.skus[0]?.deliveryType ?? "CARD_AUTO"; skuDrafts.value = detail.skus.map((sku) => ({ ...sku, productId: props.productId!, clientKey: `sku-${sku.id}`, fixedDeliveryContent: sku.fixedDeliveryContent ?? "", translations: { "zh-TW": { name: sku.translations?.["zh-TW"]?.name ?? "" }, "en-US": { name: sku.translations?.["en-US"]?.name ?? "" } } })); } else { resetForm({ values: defaultProductForm(activeCategories.value[0]?.id ?? null) }); syncTranslations(undefined); deliveryType.value = "CARD_AUTO"; skuDrafts.value = []; addSku(); } } catch { /* runTelefunc 已显示统一错误提示。 */ } finally { loading.value = false; } }
 const submit = handleSubmit(async (form) => { saving.value = true; try { if (isSupplierProduct.value && props.productId) {
       await runTelefunc(() => onSaveSupplierProductPresentation({ id: props.productId!, categoryId: form.categoryId || null, name: form.name, slug: form.slug, subtitle: form.subtitle, coverImage: form.coverImage, description: form.description, purchaseNote: form.purchaseNote, status: form.status, sort: form.sort, translations: { ...translations }, skus: skuDrafts.value.map((sku) => ({ id: sku.id!, name: sku.name, price: sku.price, status: sku.status, sort: sku.sort })) }), { successMessage: "供应商商品已保存。" });
     } else {
-      await runTelefunc(() => onSaveProduct(formToSaveInput(form, skuDrafts.value.map(({ id, productId: _productId, clientKey: _clientKey, fulfillmentSource: _fulfillmentSource, ...sku }) => ({ ...sku, deliveryType: deliveryType.value, physicalStock: toPhysicalStock(sku.physicalStock, deliveryType.value), ...(editing.value && id ? { id } : {}) })), deliveryType.value, { ...translations })), { successMessage: props.productId ? "商品已保存。" : "商品已创建。" });
+      await runTelefunc(() => onSaveProduct(formToSaveInput(form, skuDrafts.value.map(({ id, productId: _productId, clientKey: _clientKey, fulfillmentSource: _fulfillmentSource, ...sku }) => ({ ...sku, deliveryType: deliveryType.value, physicalStock: toPhysicalStock(sku.physicalStock, deliveryType.value), ...(editing.value && id ? { id } : {}) })), deliveryType.value, { ...translations }, customFields.value)), { successMessage: props.productId ? "商品已保存。" : "商品已创建。" });
     } goBack(); } catch { /* runTelefunc 已显示统一错误提示。 */ } finally { saving.value = false; } }, () => toast.error("请检查标记的必填项和输入格式。"));
 onMounted(load);
 </script>
