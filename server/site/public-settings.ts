@@ -50,6 +50,7 @@ const defaultSettings: SiteSettingRecord = {
   footerCode: null,
   translationsJson: null,
   registrationEnabled: false,
+  checkoutTurnstileEnabled: false,
   timezone: "Asia/Shanghai",
   currency: BASE_CURRENCY,
   exchangeRate: 1,

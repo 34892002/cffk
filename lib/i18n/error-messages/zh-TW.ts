@@ -4,6 +4,7 @@ export const zhTWErrorMessages: Record<string, string> = {
   DATABASE_UNAVAILABLE: "服務暫時無法使用，請稍後再試。",
   TURNSTILE_REQUIRED: "請先完成人機驗證。",
   TURNSTILE_FAILED: "人機驗證未通過，請重新整理頁面後再試。",
+  TURNSTILE_NOT_CONFIGURED: "請先設定 Turnstile 網站金鑰與密鑰，再開啟下單驗證。",
   ROOT_SETUP_NOT_FOUND: "初始化頁面不存在。",
 
   ROOT_SETUP_USERNAME_INVALID: "使用者名稱格式無效。",

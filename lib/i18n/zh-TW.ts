@@ -157,6 +157,7 @@ export default {
     currentPrice: "目前價格",
     noPaymentMethod: "目前沒有可用的付款方式，請稍後再試。",
     noAvailablePaymentChannel: "該商品沒有可用的付款管道。",
+    turnstileRequired: "請先完成人機驗證。",
     contactEmail: "聯絡信箱",
     quantity: "購買數量",
     availableStock: "可用庫存：{count}",

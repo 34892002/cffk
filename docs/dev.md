@@ -261,6 +261,8 @@ async function deleteRow() {
 
 电子邮件模块的唯一首页为 `/push/email`；其三级页面只能为 `/push/email/post-office`。消息模板是 `/push/templates` 的推送管理二级页面。支付配置与支付日志共用 `PaymentSettingsLayout`，支付日志是支付配置的三级页面。不得再创建 `/mail/*`、`/notifications/*`、`/push/email/overview` 或任何兼容入口。
 
+`/system/security` 的 Turnstile 部分有两层独立语义：环境变量 `TURNSTILE_SITE_KEY` + `TURNSTILE_SECRET_KEY` 同时配置后，登录、注册、找回密码、修改邮箱与匿名订单验证码自动校验；“下单验证”开关（`siteSetting.checkoutTurnstileEnabled`，默认关闭）单独决定商品页下单是否额外要求 Turnstile 令牌。下单校验在 `server/payment/checkout.telefunc.ts` 中调用 `isCheckoutTurnstileRequired()`，令牌通过 `PaymentCreateInput.turnstileToken` 传入，商品页用 `useTurnstile()` 渲染 widget；开关关闭时即使环境变量已配置也不校验。
+
 ### 2.2 集中元数据
 
 所有后台业务页面都必须在 `lib/admin-navigation.ts` 的 `adminPages` 注册，且页面元数据必须完整包含：

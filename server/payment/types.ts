@@ -23,6 +23,7 @@ export type PaymentCreateInput = {
   quantity: number;
   paymentProviderId: number;
   paymentChannel?: PaymentChannel;
+  turnstileToken?: string;
   contactType: "EMAIL" | "QQ" | "TELEGRAM" | "OTHER";
   contactValue?: string;
   buyerNote?: string;

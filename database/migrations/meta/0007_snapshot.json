@@ -3176,6 +3176,14 @@
           "autoincrement": false,
           "default": false
         },
+        "checkoutTurnstileEnabled": {
+          "name": "checkoutTurnstileEnabled",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": false
+        },
         "timezone": {
           "name": "timezone",
           "type": "text",

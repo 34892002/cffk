@@ -78,4 +78,5 @@ SET `templateJson` = json_set(
 WHERE `scene` IN ('ORDER_PAID', 'DELIVERY_SUCCESS', 'DELIVERY_FAILED')
   AND json_valid(`templateJson`) = 1
   AND json_extract(`templateJson`, '$.translations."en-US".body') IS NOT NULL
-  AND instr(json_extract(`templateJson`, '$.translations."en-US".body'), '{{customFields}}') = 0;
+  AND instr(json_extract(`templateJson`, '$.translations."en-US".body'), '{{customFields}}') = 0;--> statement-breakpoint
+ALTER TABLE `siteSetting` ADD `checkoutTurnstileEnabled` integer DEFAULT false NOT NULL;

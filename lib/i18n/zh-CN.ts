@@ -136,6 +136,7 @@ const messages = {
     currentPrice: "当前价格",
     noPaymentMethod: "当前没有可用的支付方式，请稍后再试。",
     noAvailablePaymentChannel: "该商品没有可用的支付渠道。",
+    turnstileRequired: "请先完成人机验证。",
     contactEmail: "联系邮箱",
     quantity: "购买数量",
     availableStock: "可用库存：{count}",

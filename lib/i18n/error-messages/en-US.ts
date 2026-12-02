@@ -4,6 +4,7 @@ export const enUSErrorMessages: Record<string, string> = {
   DATABASE_UNAVAILABLE: "The service is temporarily unavailable. Please try again later.",
   TURNSTILE_REQUIRED: "Complete the CAPTCHA first.",
   TURNSTILE_FAILED: "Human verification failed. Refresh the page and try again.",
+  TURNSTILE_NOT_CONFIGURED: "Configure the Turnstile site key and secret before enabling checkout verification.",
   ROOT_SETUP_NOT_FOUND: "The setup page does not exist.",
 
   ROOT_SETUP_USERNAME_INVALID: "Invalid username format.",
