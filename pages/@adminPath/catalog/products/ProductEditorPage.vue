@@ -47,7 +47,7 @@
 
         <aside class="lg:border-l lg:pl-8">
           <FieldGroup class="gap-6">
-            <FieldSet class="gap-4"><FieldLegend>商品分类</FieldLegend><VeeField v-slot="{ errors }" name="categoryId"><Field :data-invalid="errors.length > 0"><FieldLabel for="product-category"><span class="text-destructive">*</span> 分类</FieldLabel><Select :model-value="String(values.categoryId || '')" @update:model-value="setFieldValue('categoryId', Number($event))"><SelectTrigger id="product-category" :aria-invalid="errors.length > 0"><SelectValue placeholder="选择分类" /></SelectTrigger><SelectContent><SelectItem v-for="item in activeCategories" :key="item.id" :value="String(item.id)">{{ item.name }}</SelectItem></SelectContent></Select><FieldError v-if="errors.length" :errors="errors" /></Field></VeeField><VeeField v-slot="{ componentField }" name="sort"><Field><FieldLabel>商品排序</FieldLabel><Input v-bind="componentField" type="number" min="0" /><FieldDescription>用于商品列表中的显示顺序。</FieldDescription></Field></VeeField></FieldSet>
+            <FieldSet class="gap-4"><FieldLegend>商品分类</FieldLegend><VeeField v-slot="{ errors }" name="categoryId"><Field :data-invalid="errors.length > 0"><FieldLabel for="product-category"><span class="text-destructive">*</span> 分类</FieldLabel><Select :model-value="String(values.categoryId || '')" @update:model-value="setFieldValue('categoryId', Number($event))"><SelectTrigger id="product-category" :aria-invalid="errors.length > 0"><SelectValue placeholder="选择分类" /></SelectTrigger><SelectContent><SelectItem v-for="item in categoryOptions" :key="item.id" :value="String(item.id)">{{ item.name }}</SelectItem></SelectContent></Select><FieldError v-if="errors.length" :errors="errors" /></Field></VeeField><VeeField v-slot="{ componentField }" name="sort"><Field><FieldLabel>商品排序</FieldLabel><Input v-bind="componentField" type="number" min="0" /><FieldDescription>用于商品列表中的显示顺序。</FieldDescription></Field></VeeField></FieldSet>
             <FieldSeparator />
             <FieldSet class="gap-4"><FieldLegend>SEO</FieldLegend><VeeField v-slot="{ componentField, errors }" name="slug"><Field :data-invalid="errors.length > 0"><FieldLabel for="product-slug">Slug</FieldLabel><Input id="product-slug" v-bind="componentField" placeholder="留空则自动生成" :aria-invalid="errors.length > 0" @update:model-value="onSlug" /><FieldDescription>前台路径：/product/{{ values.slug || "slug" }}</FieldDescription><FieldError v-if="errors.length" :errors="errors" /></Field></VeeField><VeeField v-slot="{ componentField }" name="subtitle"><Field v-show="editorLocale === 'zh-CN'"><FieldLabel for="product-subtitle">副标题</FieldLabel><Input id="product-subtitle" v-bind="componentField" placeholder="用于 SEO 摘要，建议包含核心关键词" /></Field></VeeField><Field v-show="editorLocale !== 'zh-CN'"><FieldLabel for="product-subtitle-translation">副标题（{{ localeLabel(editorLocale) }}）</FieldLabel><Input id="product-subtitle-translation" v-model="activeTranslation.subtitle" placeholder="留空则使用简体中文副标题" /></Field></FieldSet>
             <FieldSeparator />
@@ -151,7 +151,7 @@ const pageContext = usePageContext();
 const basePath = `/${pageContext.routeParams.adminPath}`;
 const listPath = `${basePath}/catalog/products`;
 
-const categories = ref<Array<{ id: number; name: string; status: string }>>([]);
+const categories = ref<Array<{ id: number; name: string; parentId: number | null; status: string }>>([]);
 const cardInventory = ref<{ available: number } | null>(null);
 type SkuDraftTranslations = Record<"zh-TW" | "en-US", { name: string }>;
 type ProductSkuSaveInput = { id?: number; productId: number; name: string; price: string; status: "ACTIVE" | "INACTIVE"; deliveryType: ProductDeliveryType; fixedDeliveryContent?: string; physicalStock: number | null; minBuy: number; maxBuy: number; sort: number; translations?: SkuDraftTranslations };
@@ -165,6 +165,18 @@ const paymentChannelsDialogOpen = ref(false);
 const saving = ref(false); const loading = ref(false); const mediaPickerOpen = ref(false); const slugTouched = ref(Boolean(props.productId));
 const { values, handleSubmit, resetForm, setFieldValue } = useForm<ProductForm>({ validationSchema: toTypedSchema(productFormSchema), initialValues: defaultProductForm(), keepValuesOnUnmount: true });
 const activeCategories = computed(() => categories.value.filter((item) => item.status === "ACTIVE"));
+const categoryOptions = computed(() => {
+  const active = activeCategories.value;
+  const options: Array<{ id: number; name: string }> = [];
+  for (const parent of active.filter((item) => item.parentId === null)) {
+    options.push({ id: parent.id, name: parent.name });
+    for (const child of active) if (child.parentId === parent.id) options.push({ id: child.id, name: `${parent.name} / ${child.name}` });
+  }
+  // Categories whose parent is unavailable stay selectable for existing products.
+  const included = new Set(options.map((item) => item.id));
+  for (const item of active) if (!included.has(item.id)) options.push({ id: item.id, name: item.name });
+  return options;
+});
 const enabledPaymentProviderOptions = computed(() => paymentProviderOptions.value.filter((option) => option.isEnabled));
 const availableSelectedPaymentProviders = computed(() => paymentProviderIds.value === null
   ? enabledPaymentProviderOptions.value.length

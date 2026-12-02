@@ -82,3 +82,7 @@ WHERE `scene` IN ('ORDER_PAID', 'DELIVERY_SUCCESS', 'DELIVERY_FAILED')
 ALTER TABLE `siteSetting` ADD `checkoutTurnstileEnabled` integer DEFAULT false NOT NULL;
 --> statement-breakpoint
 ALTER TABLE `siteSetting` ADD `noticePopupAlways` integer DEFAULT false NOT NULL;
+--> statement-breakpoint
+ALTER TABLE `category` ADD `isFeatured` integer DEFAULT false NOT NULL;
+--> statement-breakpoint
+ALTER TABLE `category` ADD `parentId` integer;

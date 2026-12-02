@@ -3,6 +3,7 @@ import { createDrizzleDb } from "@/database/drizzle";
 import { card, category, productV2, productSku } from "@/database/drizzle/schema";
 import { CATEGORY_TRANSLATION_FIELDS, PRODUCT_TRANSLATION_FIELDS, SKU_TRANSLATION_FIELDS, readContentTranslations } from "@/lib/content-translations";
 import { customFieldsFingerprint, parseCustomFieldConfig, buildPublicCustomFields, type PublicCustomField } from "@/lib/custom-fields";
+import { orderCategoryHierarchy } from "@/lib/category-hierarchy";
 import { parseProductPaymentProviderIds } from "@/lib/product-payment-channels";
 import { displayCategoryName } from "@/lib/i18n/category-names";
 import { buildLocalizedOptionalText, buildLocalizedText, type LocalizedNullableText, type LocalizedText } from "@/lib/i18n/localized-text";
@@ -27,7 +28,9 @@ export type PublicCatalog = {
     id: number;
     name: LocalizedText;
     slug: string;
+    parentId: number | null;
     description: LocalizedNullableText;
+    featured: boolean;
   }>;
   products: Array<{
     id: number;
@@ -160,7 +163,9 @@ export async function getPublicCatalog(database: D1Database): Promise<PublicCata
         id: category.id,
         name: category.name,
         slug: category.slug,
+        parentId: category.parentId,
         description: category.description,
+        isFeatured: category.isFeatured,
         translationsJson: category.translationsJson,
       })
       .from(category)
@@ -183,13 +188,15 @@ export async function getPublicCatalog(database: D1Database): Promise<PublicCata
   ]);
 
   const categoryIds = [...new Set(products.flatMap((item) => (item.categoryId === null ? [] : [item.categoryId])))];
-  const categoryRows = categoryIds.length
-    ? await db
-        .select({ id: category.id, name: category.name, slug: category.slug, translationsJson: category.translationsJson })
-        .from(category)
-        .where(and(eq(category.status, "ACTIVE"), inArray(category.id, categoryIds)))
-    : [];
-  const categoryNameById = new Map(categoryRows.map((item) => [item.id, categoryNameMap(item)]));
+  const activeCategoryById = new Map(categories.map((item) => [item.id, item]));
+  const categoryNameById = new Map(categories.map((item) => [item.id, categoryNameMap(item)]));
+  // Categories are listed only when they contain products, plus the parent of
+  // every such category so the storefront can render the two-level chips.
+  const visibleCategoryIds = new Set(categoryIds);
+  for (const id of [...visibleCategoryIds]) {
+    const parentId = activeCategoryById.get(id)?.parentId ?? null;
+    if (parentId !== null && activeCategoryById.has(parentId)) visibleCategoryIds.add(parentId);
+  }
   const itemIds = products.map((item) => item.id);
   const skuRows = itemIds.length
     ? await db.select({ productId: productSku.productId, id: productSku.id, price: productSku.price, deliveryType: productSku.deliveryType, physicalStock: productSku.physicalStock, minBuy: productSku.minBuy, maxBuy: productSku.maxBuy })
@@ -207,12 +214,14 @@ export async function getPublicCatalog(database: D1Database): Promise<PublicCata
   const cardStockBySkuId = new Map(cardStockRows.map((item) => [item.productSkuId, item.availableStock]));
 
   return {
-    categories: categories.flatMap((item) => categoryNameById.has(item.id)
+    categories: orderCategoryHierarchy(categories).flatMap((item) => visibleCategoryIds.has(item.id)
       ? [{
           id: item.id,
           name: categoryNameById.get(item.id)!,
           slug: item.slug,
+          parentId: item.parentId ?? null,
           description: buildLocalizedOptionalText(item.description, readContentTranslations(item.translationsJson, CATEGORY_TRANSLATION_FIELDS), "description"),
+          featured: item.isFeatured === true,
         }]
       : []),
     products: products.flatMap((item) => {

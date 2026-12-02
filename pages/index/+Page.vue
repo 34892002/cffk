@@ -44,17 +44,31 @@
           <h2 class="text-xl font-semibold tracking-normal">{{ messages.storefront.products }}</h2>
           <p class="mt-1 text-sm text-muted-foreground">{{ query ? t(messages.storefront.relatedProducts, { count: visibleProducts.length }) : messages.storefront.fallbackSubtitle }}</p>
         </div>
-        <div v-if="data.categories.length" class="flex max-w-full gap-2 overflow-x-auto pb-1" :aria-label="messages.storefront.categories">
-          <Button size="sm" :variant="selectedCategory === null ? 'default' : 'outline'" @click="selectedCategory = null">{{ messages.storefront.all }}</Button>
-          <Button
-            v-for="category in data.categories"
-            :key="category.id"
-            size="sm"
-            :variant="selectedCategory === category.id ? 'default' : 'outline'"
-            @click="selectedCategory = category.id"
-          >
-            {{ categoryLabel(category) }}
-          </Button>
+        <div v-if="topCategories.length" class="flex max-w-full gap-2 overflow-x-auto pb-1 sm:justify-end" :aria-label="messages.storefront.categories">
+          <Button class="shrink-0 cursor-pointer" size="sm" :variant="selectedCategory === null ? 'default' : 'outline'" @click="selectedCategory = null">{{ messages.storefront.all }}</Button>
+          <template v-for="category in topCategories" :key="category.id">
+            <DropdownMenu v-if="childrenOf(category).length">
+              <DropdownMenuTrigger as-child>
+                <Button class="shrink-0 cursor-pointer" size="sm" :variant="isCategoryActive(category) ? 'default' : 'outline'">
+                  {{ selectedChildLabel(category) }}
+                  <ChevronDownIcon />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" class="w-52">
+                <DropdownMenuLabel>{{ categoryLabel(category) }}</DropdownMenuLabel>
+                <DropdownMenuItem class="cursor-pointer" @select="selectedCategory = category.id">
+                  {{ messages.storefront.all }}
+                  <CheckIcon v-if="selectedCategory === category.id" class="ml-auto" />
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem v-for="child in childrenOf(category)" :key="child.id" class="cursor-pointer" @select="selectedCategory = child.id">
+                  {{ categoryLabel(child) }}
+                  <CheckIcon v-if="selectedCategory === child.id" class="ml-auto" />
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <Button v-else class="shrink-0 cursor-pointer" size="sm" :variant="selectedCategory === category.id ? 'default' : 'outline'" @click="selectedCategory = category.id">{{ categoryLabel(category) }}</Button>
+          </template>
         </div>
       </div>
 
@@ -114,7 +128,7 @@
 
 <script lang="ts" setup>
 import { computed, onMounted, ref } from "vue";
-import { InfoIcon, PackageOpenIcon, SearchIcon } from "@lucide/vue";
+import { CheckIcon, ChevronDownIcon, InfoIcon, PackageOpenIcon, SearchIcon } from "@lucide/vue";
 import logoUrl from "@/assets/logo.svg?url";
 import defaultProductImage from "@/assets/product_img.jpg?url";
 import { useData } from "vike-vue/useData";
@@ -124,6 +138,7 @@ import StorefrontFooter from "@/components/storefront/StorefrontFooter.vue";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import type { Data } from "./+data.server";
 import CurrencyHint from "@/components/storefront/CurrencyHint.vue";
@@ -132,6 +147,7 @@ import { pickLocalizedOptionalText, pickLocalizedText, type LocalizedNullableTex
 import { readCookieValue } from "@/lib/i18n/locale";
 import { noticeVersion } from "@/lib/notice-version";
 import { hasShownNoticePopupThisLoad, markNoticePopupShownThisLoad } from "@/lib/notice-popup-session";
+import { categoryScopeIds } from "@/lib/category-hierarchy";
 
 type Product = Data["products"][number];
 type Category = Data["categories"][number];
@@ -149,7 +165,15 @@ const data = useData<Data>();
 const pageContext = usePageContext() as unknown as { site: Site };
 const site = pageContext.site;
 const { messages, t, locale } = useStorefrontPreferences();
-const selectedCategory = ref<number | null>(null);
+const selectedCategory = ref<number | null>(data.categories.find((item) => item.featured)?.id ?? null);
+const topCategories = computed(() => data.categories.filter((item) => item.parentId === null));
+function childrenOf(category: Category) { return data.categories.filter((item) => item.parentId === category.id); }
+function isCategoryActive(category: Category) { return selectedCategory.value === category.id || childrenOf(category).some((item) => item.id === selectedCategory.value); }
+function selectedChildLabel(category: Category) {
+  const child = data.categories.find((item) => item.parentId === category.id && item.id === selectedCategory.value);
+  return child ? `${categoryLabel(category)} · ${categoryLabel(child)}` : categoryLabel(category);
+}
+const categoryScope = computed<Set<number> | null>(() => (selectedCategory.value === null ? null : new Set(categoryScopeIds(data.categories, selectedCategory.value))));
 const query = ref("");
 const localizedNotice = computed(() => (site.notice ? pickLocalizedText(site.notice, locale.value) : ""));
 const localizedSubtitle = computed(() => (site.subtitle ? pickLocalizedText(site.subtitle, locale.value) : ""));
@@ -188,7 +212,7 @@ function categoryLabel(category: Category) { return pickLocalizedText(category.n
 const visibleProducts = computed(() => {
   const keyword = query.value.trim().toLowerCase();
   return data.products.filter((product) =>
-    (selectedCategory.value === null || product.categoryId === selectedCategory.value)
+    (categoryScope.value === null || (product.categoryId !== null && categoryScope.value.has(product.categoryId)))
     && (!keyword || productName(product).toLowerCase().includes(keyword) || (productSubtitle(product) ?? "").toLowerCase().includes(keyword)),
   );
 });
