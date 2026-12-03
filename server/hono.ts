@@ -9,6 +9,9 @@ import { Hono, type Context } from "hono";
 import type { PaymentProviderKind } from "./payment/registry";
 import { PaymentLogService } from "./payment/log-service";
 import { getTurnstileConfig } from "@/lib/turnstile-config";
+import { eq } from "drizzle-orm";
+import { createDrizzleDb } from "@/database/drizzle";
+import { siteSetting } from "@/database/drizzle/schema";
 import { env } from "./env";
 import { handleDujiaoSupplierCallback } from "./supplier/callback";
 
@@ -21,7 +24,7 @@ function getApp() {
     return context.text("Internal Server Error", 500);
   });
   for (const [provider, path] of [["ALIPAY", "/api/payments/alipay/notify"], ["EPAY", "/api/payments/epay/notify"], ["BEPUSDT", "/api/payments/bepusdt/notify"], ["STRIPE", "/api/payments/stripe/notify"], ["HASHPAY", "/api/payments/hashpay/notify"], ["PERPAY", "/api/payments/perpay/notify"]] as const) {
-    const handlePaymentCallback = async (context: Context<{ Bindings: Record<string, unknown> & { DB: D1Database } }>) => {
+    const createPaymentCallbackHandler = (useInstance: boolean) => async (context: Context<{ Bindings: Record<string, unknown> & { DB: D1Database } }>) => {
       const contentLength = Number(context.req.header("content-length"));
       if (Number.isFinite(contentLength) && contentLength > MAX_PAYMENT_CALLBACK_BYTES) {
         await new PaymentLogService(context.env.DB).writeBestEffort({ provider, eventType: "NOTIFY", verifyStatus: "FAILED", message: "PAYMENT_CALLBACK_TOO_LARGE" });
@@ -36,17 +39,29 @@ function getApp() {
         await new PaymentLogService(context.env.DB).writeBestEffort({ provider, eventType: "NOTIFY", verifyStatus: "FAILED", message: "PAYMENT_CALLBACK_PAYLOAD_INVALID" });
         throw cause;
       }
-      const result = await new PaymentCallbackService(context.env.DB, context.env).handle(provider as PaymentProviderKind, { payload, rawBody, rawBodyBytes, headers: context.req.raw.headers });
+      const instanceKey = useInstance ? context.req.param("instanceKey") : undefined;
+      const result = await new PaymentCallbackService(context.env.DB, context.env).handle(provider as PaymentProviderKind, { payload, rawBody, rawBodyBytes, headers: context.req.raw.headers }, instanceKey);
       return context.body(result.body, result.status as 200 | 400, { "content-type": result.contentType });
     };
-    if (provider === "ALIPAY" || provider === "EPAY") app.on(["GET", "POST"], path, handlePaymentCallback);
-    else app.post(path, handlePaymentCallback);
+    if (provider === "ALIPAY" || provider === "EPAY") {
+      app.on(["GET", "POST"], path, createPaymentCallbackHandler(false));
+      app.on(["GET", "POST"], `${path}/:instanceKey`, createPaymentCallbackHandler(true));
+    } else {
+      app.post(path, createPaymentCallbackHandler(false));
+      app.post(`${path}/:instanceKey`, createPaymentCallbackHandler(true));
+    }
   }
   app.post("/api/suppliers/dujiao-next/callback/:accountId", async (context) => handleDujiaoSupplierCallback(context.env.DB, context.req.param("accountId"), context.req.raw));
   registerMediaRoutes(app);
-  app.get("/api/security/turnstile", (context) => {
+  app.get("/api/security/turnstile", async (context) => {
     const config = getTurnstileConfig(env);
-    return context.json({ enabled: config.enabled, siteKey: config.enabled ? config.siteKey : null });
+    if (!config.enabled) return context.json({ enabled: false, siteKey: null, checkoutEnabled: false });
+    const [record] = await createDrizzleDb(context.env.DB)
+      .select({ checkoutEnabled: siteSetting.checkoutTurnstileEnabled })
+      .from(siteSetting)
+      .where(eq(siteSetting.id, 1))
+      .limit(1);
+    return context.json({ enabled: true, siteKey: config.siteKey, checkoutEnabled: record?.checkoutEnabled === true });
   });
   vike(app, [betterAuthSessionMiddleware, betterAuthHandler, telefuncHandler]);
   return app;

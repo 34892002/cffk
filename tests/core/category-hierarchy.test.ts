@@ -1,0 +1,74 @@
+// @ts-expect-error Tests run with Bun, while this project intentionally omits Bun's global type package.
+import { describe, expect, test } from "bun:test";
+import { provideTelefuncContext } from "telefunc";
+
+import { onGetCatalogAdminData, onSaveCategory, onSetCategoryFeatured, onSetCategoryStatus } from "../../server/catalog/admin.telefunc.ts";
+import { getPublicCatalog } from "../../server/catalog/public.ts";
+import { captureRejectionCode } from "../helpers/assertions.ts";
+import { seedProduct } from "../helpers/fixtures.ts";
+import { createTestDatabase } from "../helpers/sqlite-d1.ts";
+
+function addProduct(context: ReturnType<typeof createTestDatabase>, categoryId: number, slug: string) {
+  return seedProduct(context.sqlite, { categoryId, slug, name: slug, sku: { fixedDeliveryContent: "X" } }).productId;
+}
+
+describe("two-level category hierarchy", () => {
+  test("hides the default category from the storefront", async () => {
+    const context = createTestDatabase();
+    try {
+      const now = Date.now();
+      context.sqlite.query("INSERT INTO category (name, slug, status, sort, createdAt, updatedAt) VALUES ('默认分类', 'default', 'ACTIVE', 0, ?, ?)").run(now, now);
+      const fallback = context.sqlite.query("SELECT id FROM category WHERE slug = 'default'").get() as { id: number };
+      addProduct(context, fallback.id, "fallback-product");
+
+      const catalog = await getPublicCatalog(context.database);
+      expect(catalog.categories.some((item) => item.slug === "default")).toBe(false);
+      const product = catalog.products.find((item) => item.slug === "fallback-product");
+      expect(product?.categoryId).toBe(fallback.id);
+      expect(product?.categoryName).toBeNull();
+    } finally {
+      context.close();
+    }
+  });
+
+  test("rejects third level, keeps hierarchy order, and scopes products by parent", async () => {
+    const context = createTestDatabase();
+    try {
+      provideTelefuncContext({ env: { DB: context.database }, user: { id: "root" }, isAdmin: true });
+      const parent = await onSaveCategory({ name: "游戏", slug: "games", sort: 0 });
+      const child = await onSaveCategory({ name: "原神", slug: "genshin", parentId: parent.id, sort: 0 });
+      const other = await onSaveCategory({ name: "软件", slug: "software", sort: 1 });
+      addProduct(context, child.id, "genshin-top-up");
+
+      expect(await captureRejectionCode(() => onSaveCategory({ name: "深链", slug: "deep", parentId: child.id, sort: 0 }))).toBe("CATEGORY_PARENT_INVALID");
+      expect(await captureRejectionCode(() => onSaveCategory({ id: parent.id, name: "游戏", slug: "games", parentId: other.id, sort: 0 }))).toBe("CATEGORY_HAS_CHILDREN");
+
+      // Older admin clients omit parentId when editing; the child must stay nested.
+      await onSaveCategory({ id: child.id, name: "原神", slug: "genshin", sort: 0 });
+      expect((await onGetCatalogAdminData()).categories.find((item) => item.id === child.id)?.parentId).toBe(parent.id);
+      expect(await captureRejectionCode(() => onSetCategoryFeatured({ id: child.id, featured: true }))).toBe("CATEGORY_FEATURED_REQUIRES_TOP_LEVEL");
+
+      const categories = (await onGetCatalogAdminData()).categories;
+      expect(categories.map((item) => item.id)).toEqual([parent.id, child.id, other.id]);
+      expect(categories.find((item) => item.id === child.id)?.parentId).toBe(parent.id);
+
+      const byParent = await onGetCatalogAdminData({ categoryId: parent.id });
+      expect(byParent.items.map((item) => item.name)).toEqual(["genshin-top-up"]);
+      const byChild = await onGetCatalogAdminData({ categoryId: child.id });
+      expect(byChild.items.map((item) => item.name)).toEqual(["genshin-top-up"]);
+
+      const publicCategories = (await getPublicCatalog(context.database)).categories;
+      expect(publicCategories.find((item) => item.id === parent.id)).toMatchObject({ parentId: null });
+      expect(publicCategories.find((item) => item.id === child.id)).toMatchObject({ parentId: parent.id });
+
+      const now = Date.now();
+      context.sqlite.query("INSERT INTO category (name, slug, status, sort, createdAt, updatedAt) VALUES ('默认分类', 'default', 'ACTIVE', 99, ?, ?)").run(now, now);
+      const fallback = context.sqlite.query("SELECT id FROM category WHERE slug = 'default'").get() as { id: number };
+      expect(await captureRejectionCode(() => onSaveCategory({ name: "子分类", slug: "child-of-default", parentId: fallback.id, sort: 0 }))).toBe("CATEGORY_PARENT_INVALID");
+
+      expect(await captureRejectionCode(() => onSetCategoryStatus({ id: parent.id, status: "DISABLED" }))).toBe("CATEGORY_HAS_ACTIVE_PRODUCTS");
+    } finally {
+      context.close();
+    }
+  });
+});

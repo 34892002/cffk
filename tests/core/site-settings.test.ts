@@ -54,11 +54,38 @@ describe("site branding image URLs", () => {
     const record = {
       ...validateSiteSettingsInput({ ...baseInput, logo: mediaUrl, logoIcon: faviconUrl }),
       id: 1,
+      currency: "CNY" as const,
+      exchangeRate: 1,
+      currencyUpdatedAt: null,
+      checkoutTurnstileEnabled: false,
       translationsJson: null,
       createdAt: new Date(0),
       updatedAt: new Date(0),
     };
     expect(toPublicSiteSettings(record)).toMatchObject({ logo: mediaUrl, logoIcon: faviconUrl });
     expect(toPublicSiteSettings({ ...record, logoIcon: null })).toMatchObject({ logo: mediaUrl, logoIcon: mediaUrl });
+  });
+
+  test("notice popup mode maps from the enabled and always flags", () => {
+    const record = {
+      ...validateSiteSettingsInput({ ...baseInput, notice: "公告" }),
+      id: 1,
+      currency: "CNY" as const,
+      exchangeRate: 1,
+      currencyUpdatedAt: null,
+      checkoutTurnstileEnabled: false,
+      translationsJson: null,
+      createdAt: new Date(0),
+      updatedAt: new Date(0),
+    };
+    expect(toPublicSiteSettings(record).noticePopupMode).toBe("off");
+    expect(toPublicSiteSettings({ ...record, noticePopupEnabled: true }).noticePopupMode).toBe("once");
+    expect(toPublicSiteSettings({ ...record, noticePopupEnabled: true, noticePopupAlways: true }).noticePopupMode).toBe("always");
+  });
+
+  test("strong notice popup cannot stay on when the popup is disabled", () => {
+    const result = validateSiteSettingsInput({ ...baseInput, noticePopupEnabled: false, noticePopupAlways: true });
+    expect(result.noticePopupEnabled).toBe(false);
+    expect(result.noticePopupAlways).toBe(false);
   });
 });

@@ -34,16 +34,7 @@ UPDATE `product_v2`
 SET `categoryId` = (SELECT `id` FROM `category` WHERE `slug` = 'default')
 WHERE `categoryId` IS NULL;
 
-INSERT INTO `paymentProvider` (
-  `provider`, `name`, `isEnabled`, `sort`, `configJson`, `createdAt`, `updatedAt`
-) VALUES
-  ('ALIPAY', '支付宝', false, 10, '{"schemaVersion":1,"modes":["web","face_to_face"],"baseUrl":"https://openapi.alipay.com","appId":"","sellerId":"","privateKey":"","alipayPublicKey":"","notifyUrl":"","returnUrl":""}', unixepoch('now') * 1000, unixepoch('now') * 1000),
-  ('EPAY', '易支付', false, 20, '{"schemaVersion":1,"baseUrl":"","pid":"","signType":"MD5","key":"","epayChannels":["alipay","wxpay"],"notifyUrl":"","returnUrl":""}', unixepoch('now') * 1000, unixepoch('now') * 1000),
-  ('BEPUSDT', 'BEpusdt', false, 30, '{"schemaVersion":1,"baseUrl":"","appSecret":"","notifyUrl":"","returnUrl":""}', unixepoch('now') * 1000, unixepoch('now') * 1000),
-  ('STRIPE', 'Stripe', false, 40, '{"schemaVersion":1,"secretKey":"","webhookSecret":"","currency":"cny","notifyUrl":"","returnUrl":""}', unixepoch('now') * 1000, unixepoch('now') * 1000),
-  ('HASHPAY', 'HashPay', false, 50, '{"schemaVersion":1,"baseUrl":"","merchantId":"","privateKey":"","currency":"CNY","notifyUrl":"","returnUrl":""}', unixepoch('now') * 1000, unixepoch('now') * 1000),
-  ('PERPAY', 'PerPay', false, 60, '{"schemaVersion":1,"baseUrl":"","apiSecret":"","webhookSecret":"","notifyUrl":"","returnUrl":""}', unixepoch('now') * 1000, unixepoch('now') * 1000)
-ON CONFLICT(`provider`) DO NOTHING;
+-- Payment providers are created by the administrator through the payment settings page.
 
 INSERT INTO `pushChannelConfig` (
   `channel`, `provider`, `name`, `isEnabled`, `configJson`, `createdAt`, `updatedAt`
@@ -97,21 +88,21 @@ INSERT INTO `emailTemplate` (
   (
     'ORDER_PAID',
     '支付成功通知',
-    '{"subject":"[{{siteName}}] 订单 {{orderNo}} 支付成功","body":"您的订单已支付成功。\n\n订单号：{{orderNo}}\n顾客邮箱：{{contactEmail}}\n商品：{{productName}}\n金额：{{amount}}\n备注：{{buyerNote}}\n查询地址：{{queryUrl}}\n\n{{footerText}}","format":"text","variables":["siteName","orderNo","contactEmail","productName","amount","buyerNote","queryUrl","footerText"],"translations":{"zh-TW":{"subject":"[{{siteName}}] 訂單 {{orderNo}} 付款成功","body":"您的訂單已付款成功。\n\n訂單號碼：{{orderNo}}\n顧客電子郵件：{{contactEmail}}\n商品：{{productName}}\n金額：{{amount}}\n備註：{{buyerNote}}\n查詢位址：{{queryUrl}}\n\n{{footerText}}"},"en-US":{"subject":"[{{siteName}}] Order {{orderNo}} paid","body":"Your order has been paid successfully.\n\nOrder number: {{orderNo}}\nCustomer email: {{contactEmail}}\nProduct: {{productName}}\nAmount: {{amount}}\nNote: {{buyerNote}}\nOrder lookup: {{queryUrl}}\n\n{{footerText}}"}}}',
+    '{"subject":"[{{siteName}}] 订单 {{orderNo}} 支付成功","body":"您的订单已支付成功。\n\n订单号：{{orderNo}}\n顾客邮箱：{{contactEmail}}\n商品：{{productName}}\n金额：{{amount}}\n备注：{{buyerNote}}\n自定义信息：\n{{customFields}}\n查询地址：{{queryUrl}}\n\n{{footerText}}","format":"text","variables":["siteName","orderNo","contactEmail","productName","amount","buyerNote","customFields","queryUrl","footerText"],"translations":{"zh-TW":{"subject":"[{{siteName}}] 訂單 {{orderNo}} 付款成功","body":"您的訂單已付款成功。\n\n訂單號碼：{{orderNo}}\n顧客電子郵件：{{contactEmail}}\n商品：{{productName}}\n金額：{{amount}}\n備註：{{buyerNote}}\n自訂資訊：\n{{customFields}}\n查詢位址：{{queryUrl}}\n\n{{footerText}}"},"en-US":{"subject":"[{{siteName}}] Order {{orderNo}} paid","body":"Your order has been paid successfully.\n\nOrder number: {{orderNo}}\nCustomer email: {{contactEmail}}\nProduct: {{productName}}\nAmount: {{amount}}\nNote: {{buyerNote}}\nCustom information:\n{{customFields}}\nOrder lookup: {{queryUrl}}\n\n{{footerText}}"}}}',
     unixepoch('now') * 1000,
     unixepoch('now') * 1000
   ),
   (
     'DELIVERY_SUCCESS',
     '发货成功通知',
-    '{"subject":"[{{siteName}}] 订单 {{orderNo}} 已发货","body":"您的订单已完成发货。\n\n订单号：{{orderNo}}\n顾客邮箱：{{contactEmail}}\n商品：{{productName}}\n数量：{{quantity}}\n备注：{{buyerNote}}\n发货内容：\n{{deliveryItems}}\n\n查询地址：{{queryUrl}}\n客服联系方式：{{supportContact}}","format":"text","variables":["siteName","orderNo","contactEmail","productName","quantity","buyerNote","deliveryItems","queryUrl","supportContact"],"translations":{"zh-TW":{"subject":"[{{siteName}}] 訂單 {{orderNo}} 已出貨","body":"您的訂單已完成出貨。\n\n訂單號碼：{{orderNo}}\n顧客電子郵件：{{contactEmail}}\n商品：{{productName}}\n數量：{{quantity}}\n備註：{{buyerNote}}\n出貨內容：\n{{deliveryItems}}\n\n查詢位址：{{queryUrl}}\n客服聯絡方式：{{supportContact}}"},"en-US":{"subject":"[{{siteName}}] Order {{orderNo}} delivered","body":"Your order has been delivered.\n\nOrder number: {{orderNo}}\nCustomer email: {{contactEmail}}\nProduct: {{productName}}\nQuantity: {{quantity}}\nNote: {{buyerNote}}\nDelivery contents:\n{{deliveryItems}}\n\nOrder lookup: {{queryUrl}}\nSupport: {{supportContact}}"}}}',
+    '{"subject":"[{{siteName}}] 订单 {{orderNo}} 已发货","body":"您的订单已完成发货。\n\n订单号：{{orderNo}}\n顾客邮箱：{{contactEmail}}\n商品：{{productName}}\n数量：{{quantity}}\n备注：{{buyerNote}}\n自定义信息：\n{{customFields}}\n发货内容：\n{{deliveryItems}}\n\n查询地址：{{queryUrl}}\n客服联系方式：{{supportContact}}","format":"text","variables":["siteName","orderNo","contactEmail","productName","quantity","buyerNote","customFields","deliveryItems","queryUrl","supportContact"],"translations":{"zh-TW":{"subject":"[{{siteName}}] 訂單 {{orderNo}} 已出貨","body":"您的訂單已完成出貨。\n\n訂單號碼：{{orderNo}}\n顧客電子郵件：{{contactEmail}}\n商品：{{productName}}\n數量：{{quantity}}\n備註：{{buyerNote}}\n自訂資訊：\n{{customFields}}\n出貨內容：\n{{deliveryItems}}\n\n查詢位址：{{queryUrl}}\n客服聯絡方式：{{supportContact}}"},"en-US":{"subject":"[{{siteName}}] Order {{orderNo}} delivered","body":"Your order has been delivered.\n\nOrder number: {{orderNo}}\nCustomer email: {{contactEmail}}\nProduct: {{productName}}\nQuantity: {{quantity}}\nNote: {{buyerNote}}\nCustom information:\n{{customFields}}\nDelivery contents:\n{{deliveryItems}}\n\nOrder lookup: {{queryUrl}}\nSupport: {{supportContact}}"}}}',
     unixepoch('now') * 1000,
     unixepoch('now') * 1000
   ),
   (
     'DELIVERY_FAILED',
     '发货失败通知',
-    '{"subject":"[{{siteName}}] 订单 {{orderNo}} 发货失败","body":"订单发货失败，请尽快处理。\n\n订单号：{{orderNo}}\n顾客邮箱：{{contactEmail}}\n商品：{{productName}}\n备注：{{buyerNote}}\n失败原因：{{errorMessage}}\n\n查询地址：{{queryUrl}}\n客服联系方式：{{supportContact}}","format":"text","variables":["siteName","orderNo","contactEmail","productName","buyerNote","errorMessage","queryUrl","supportContact"]}',
+    '{"subject":"[{{siteName}}] 订单 {{orderNo}} 发货失败","body":"订单发货失败，请尽快处理。\n\n订单号：{{orderNo}}\n顾客邮箱：{{contactEmail}}\n商品：{{productName}}\n备注：{{buyerNote}}\n自定义信息：\n{{customFields}}\n失败原因：{{errorMessage}}\n\n查询地址：{{queryUrl}}\n客服联系方式：{{supportContact}}","format":"text","variables":["siteName","orderNo","contactEmail","productName","buyerNote","customFields","errorMessage","queryUrl","supportContact"]}',
     unixepoch('now') * 1000,
     unixepoch('now') * 1000
   ),

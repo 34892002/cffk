@@ -119,9 +119,9 @@ async function internalOnGetEmailTemplates() {
     const record = recordByScene.get(definition.scene)!;
     try {
       const config = parseEmailTemplateConfig(record.templateJson);
-      return { id: record.id, scene: record.scene, name: record.name, subject: config.subject, body: config.body, translations: config.translations ?? {}, description: definition.description, variables: definition.variables, updatedAt: record.updatedAt, configurationError: false, builtIn: true };
+      return { id: record.id, scene: record.scene, name: record.name, subject: config.subject, body: config.body, format: config.format, translations: config.translations ?? {}, description: definition.description, variables: definition.variables, updatedAt: record.updatedAt, configurationError: false, builtIn: true };
     } catch {
-      return { id: record.id, scene: record.scene, name: record.name, subject: "", body: "", translations: {}, description: definition.description, variables: definition.variables, updatedAt: record.updatedAt, configurationError: true, builtIn: true };
+      return { id: record.id, scene: record.scene, name: record.name, subject: "", body: "", format: "text" as const, translations: {}, description: definition.description, variables: definition.variables, updatedAt: record.updatedAt, configurationError: true, builtIn: true };
     }
   });
 }
@@ -130,7 +130,7 @@ function templateVariables(value: string) {
   return [...value.matchAll(/{{\s*([A-Za-z0-9_.-]+)\s*}}/g)].map((match) => match[1]).filter((key): key is string => Boolean(key));
 }
 
-async function saveEmailTemplate(input: { scene: PushScene; name: string; subject: string; body: string; locale?: StorefrontLocale }) {
+async function saveEmailTemplate(input: { scene: PushScene; name: string; subject: string; body: string; format?: string; locale?: StorefrontLocale }) {
   const { db } = getAdminContext();
   if (!input || !emailTemplateDefinitions.some((definition) => definition.scene === input.scene)) appError("EMAIL_TEMPLATE_NOT_FOUND");
   const name = requiredText(input.name, "EMAIL_TEMPLATE_NAME");
@@ -138,12 +138,16 @@ async function saveEmailTemplate(input: { scene: PushScene; name: string; subjec
   const locale = isStorefrontLocale(input.locale) ? input.locale : "zh-CN";
   const subject = input.subject.trim();
   const body = input.body.trim();
+  if (input.format !== undefined && input.format !== "text" && input.format !== "html") appError("EMAIL_TEMPLATE_FORMAT_INVALID");
   const allowedVariables = new Set(definition.variables.map((variable) => variable.key));
 
   const [record] = await db.select({ templateJson: emailTemplate.templateJson }).from(emailTemplate).where(eq(emailTemplate.scene, input.scene)).limit(1);
   if (!record) appError("EMAIL_TEMPLATE_NOT_FOUND");
   let existing: EmailTemplateConfig | null = null;
   try { existing = parseEmailTemplateConfig(record.templateJson); } catch { existing = null; }
+  // A client that predates the format selector omits the field; keep the stored
+  // format instead of silently downgrading an HTML template to text.
+  const format = input.format === "html" ? "html" : input.format === "text" ? "text" : existing?.format ?? "text";
 
   const translations = { ...(existing?.translations ?? {}) };
   const baseSubject = locale === "zh-CN" ? subject : existing?.subject ?? subject;
@@ -155,7 +159,7 @@ async function saveEmailTemplate(input: { scene: PushScene; name: string; subjec
   const variables = [...new Set(contents.flatMap((content) => [...templateVariables(content.subject), ...templateVariables(content.body)]))];
   if (variables.some((variable) => !allowedVariables.has(variable))) appError("EMAIL_TEMPLATE_VARIABLE_INVALID");
 
-  const templateJson = JSON.stringify({ subject: baseSubject, body: baseBody, format: "text", variables, ...(Object.keys(translations).length > 0 ? { translations } : {}) });
+  const templateJson = JSON.stringify({ subject: baseSubject, body: baseBody, format, variables, ...(Object.keys(translations).length > 0 ? { translations } : {}) });
   try { parseEmailTemplateConfig(templateJson); } catch { appError("EMAIL_TEMPLATE_INVALID"); }
   const result = await db.update(emailTemplate).set({ name, templateJson, updatedAt: new Date() }).where(eq(emailTemplate.scene, input.scene)).returning({ id: emailTemplate.id, scene: emailTemplate.scene });
   if (!result[0]) appError("EMAIL_TEMPLATE_NOT_FOUND");

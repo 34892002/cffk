@@ -1,4 +1,4 @@
-import { and, desc, eq, or, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, or, sql } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { order, paymentAttempt, paymentLog, paymentProvider } from "@/database/drizzle/schema";
 
@@ -14,9 +14,9 @@ export function paymentRepository(database: D1Database) {
       const [record] = await db.select().from(paymentProvider).where(eq(paymentProvider.provider, provider)).limit(1);
       return record ?? null;
     },
-    async createAttempt(input: { orderId: number; provider: string; channel?: string | null }) {
+    async createAttempt(input: { orderId: number; provider: string; providerId?: number | null; channel?: string | null }) {
       const now = new Date();
-      const [record] = await db.insert(paymentAttempt).values({ orderId: input.orderId, provider: input.provider, channel: input.channel ?? null, status: "CREATING", createdAt: now, updatedAt: now }).returning({ id: paymentAttempt.id });
+      const [record] = await db.insert(paymentAttempt).values({ orderId: input.orderId, provider: input.provider, paymentProviderId: input.providerId ?? null, channel: input.channel ?? null, status: "CREATING", createdAt: now, updatedAt: now }).returning({ id: paymentAttempt.id });
       return record?.id ?? null;
     },
     async completeAttempt(attemptId: number, paymentOrderNo?: string) {
@@ -25,8 +25,9 @@ export function paymentRepository(database: D1Database) {
     async failAttempt(attemptId: number) {
       await db.update(paymentAttempt).set({ status: "FAILED", updatedAt: new Date() }).where(and(eq(paymentAttempt.id, attemptId), or(eq(paymentAttempt.status, "CREATING"), eq(paymentAttempt.status, "PENDING"))));
     },
-    async findMatchingAttempt(orderId: number, provider: string, paymentOrderNo?: string) {
+    async findMatchingAttempt(orderId: number, provider: string, paymentOrderNo?: string, providerId?: number | null) {
       const conditions = [eq(paymentAttempt.orderId, orderId), eq(paymentAttempt.provider, provider), or(eq(paymentAttempt.status, "PENDING"), eq(paymentAttempt.status, "PAID"))];
+      if (providerId !== undefined && providerId !== null) conditions.push(or(isNull(paymentAttempt.paymentProviderId), eq(paymentAttempt.paymentProviderId, providerId))!);
       // Alipay callbacks carry the platform trade number while creation records
       // the merchant order number. Epay callbacks are matched by their signed
       // merchant order number, so the attempt lookup stays order-scoped.

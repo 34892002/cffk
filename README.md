@@ -40,9 +40,10 @@ CFFK 脱胎于 [EdgeKey]，是其升级版：在继承 EdgeKey 一体化全栈�
 
 - ✅ **Cloudflare Workers 部署**：一键部署、流水线更新版本
 - ✅ **完整商品体系**：分类、商品上下架、富文本详情、封面图、购买限额与优惠券
-- ✅ **上游供应商管理**：支持独角Next、二次元发卡供应商、上游商品导入、供应商绑定、库存与成本同步及自动履约发货
+- ✅ **多币种结算**：站点切换 CNY/USD/TWD/JPY/EUR/GBP 与单汇率换算，订单快照历史汇率
+- ✅ **上游供应商管理**：支持独角数卡 Next、二次元（ACG/异次元）供应商、上游商品导入、供应商绑定、库存与成本同步及自动履约发货
 - ✅ **多种交付方式**：卡密自动发货、固定内容发货、人工发货与实物快递发货
-- ✅ **支付渠道集成**：支持支付宝、易支付、BEpusdt、Stripe 与 HashPay
+- ✅ **支付渠道集成**：支持支付宝、易支付、BEpusdt、Stripe、HashPay 与 PerPay
 - ✅ **订单保障**：支付回调验证、支付日志、超时订单自动关闭与库存/优惠券释放
 - ✅ **会员与访客订单**：邮箱密码注册登录、双因素认证、订单查询与访客订单找回
 - ✅ **消息通知**：邮件、Telegram、微信三方渠道；支持模板、测试、重试及发送日志
@@ -125,7 +126,7 @@ CFFK 延续 EdgeKey 的 Cloudflare 全栈商城定位，并在现有能力上进
 
 ```bash
 bun i                # 安装项目依赖
-bun db:generate      # 已执行迁移 0000_initial.sql 后可跳过；仅修改 schema.ts 后才需要生成新迁移
+bun db:generate      # 仅在修改 database/drizzle/schema.ts 后生成新迁移；首次已生成迁移可跳过
 bun db:migrate:local # 将 migration 应用到本地 Wrangler D1 模拟数据库
 bun db:seed:local    # 导入本地默认数据
 bun dev              # 启动本地开发服务器
@@ -147,7 +148,8 @@ bun run lint              # ESLint 检查
 bun run db:check          # 检查 Drizzle migration
 bun run build             # 生成 migration 并构建
 bun run db:migrate:remote # 应用远程 D1 migration
-bun run deploy            # 迁移、导入默认数据并部署
+bun run up                # 迁移、构建并部署（已有环境常规发布）
+bun run deploy            # 迁移、导入默认数据并部署（仅新环境）
 ```
 
 ## 🖼 功能截图

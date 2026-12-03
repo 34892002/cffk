@@ -1,4 +1,7 @@
 import { appError } from "@/lib/app-error";
+import { eq } from "drizzle-orm";
+import { createDrizzleDb } from "@/database/drizzle";
+import { siteSetting } from "@/database/drizzle/schema";
 import { getTurnstileConfig } from "@/lib/turnstile-config";
 
 const SITE_VERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
@@ -33,4 +36,19 @@ export async function verifyTurnstileToken(env: object, token: unknown, remoteIp
     appError("TURNSTILE_FAILED");
   }
   if (result.success !== true) appError("TURNSTILE_FAILED");
+}
+
+/**
+ * Checkout only requires Turnstile when the environment is fully configured
+ * and the administrator turned on the "下单验证" switch. The flag is read
+ * fresh so toggling it takes effect without waiting for the settings cache.
+ */
+export async function isCheckoutTurnstileRequired(database: D1Database, runtime: object) {
+  if (!getTurnstileConfig(runtime).enabled) return false;
+  const [record] = await createDrizzleDb(database)
+    .select({ enabled: siteSetting.checkoutTurnstileEnabled })
+    .from(siteSetting)
+    .where(eq(siteSetting.id, 1))
+    .limit(1);
+  return record?.enabled === true;
 }

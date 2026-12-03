@@ -26,7 +26,9 @@
         </div>
       </template>
       <template #cell-description="{ value }"><span class="block max-w-80 truncate text-muted-foreground">{{ value || "-" }}</span></template>
+      <template #cell-name="{ row }"><div :class="row.parentId ? 'pl-5 font-normal text-muted-foreground' : 'font-medium'"><span v-if="row.parentId" class="mr-1">↳</span>{{ row.name }}</div></template>
       <template #cell-status="{ row }"><Badge :variant="row.status === 'ACTIVE' ? 'default' : 'secondary'">{{ row.status === "ACTIVE" ? "启用" : "停用" }}</Badge></template>
+      <template #cell-isFeatured="{ row }"><Switch :model-value="row.isFeatured" :disabled="row.status !== 'ACTIVE' || row.parentId !== null || featuringId === row.id" :title="row.parentId !== null ? '只有一级分类可以设为推荐分类' : row.status === 'ACTIVE' ? '在首页默认选中此分类' : '请先启用分类'" :aria-label="`推荐分类：${row.name}`" @update:model-value="setFeatured(row, $event)" /></template>
       <template #actions="{ row }"><Button variant="ghost" size="sm" :disabled="isDefaultCategory(row)" :title="isDefaultCategory(row) ? '默认分类不可编辑' : undefined" @click="openEdit(row)">编辑</Button><Button variant="ghost" size="sm" :disabled="isDefaultCategory(row)" :title="isDefaultCategory(row) ? '默认分类不可停用' : undefined" @click="setStatus(row)">{{ row.status === "ACTIVE" ? "停用" : "启用" }}</Button></template>
       <template #pagination>
         <Pagination
@@ -43,7 +45,7 @@
       <DialogContent>
         <DialogHeader class="pr-8">
           <DialogTitle>{{ form.id ? "编辑分类" : "添加分类" }}</DialogTitle>
-          <DialogDescription>停用分类前，需要先下架该分类下的商品。</DialogDescription>
+          <DialogDescription>停用分类前，需要先下架该分类及其子分类下的商品。</DialogDescription>
         </DialogHeader>
         <form class="grid gap-4" @submit.prevent="saveCategory">
           <div class="grid gap-2">
@@ -53,6 +55,17 @@
           </div>
           <div v-if="editorLocale === 'zh-CN'" class="grid gap-2"><Label for="category-name"><span class="text-destructive">*</span> 名称</Label><Input id="category-name" v-model="form.name" required /></div>
           <div v-else-if="activeTranslation" class="grid gap-2"><Label for="category-name">名称（{{ localeLabel(editorLocale) }}）</Label><Input id="category-name" v-model="activeTranslation.name" /></div>
+          <div class="grid gap-2">
+            <Label for="category-parent">上级分类</Label>
+            <Select :model-value="form.parentId === null ? 'root' : String(form.parentId)" :disabled="hasChildren" @update:model-value="setParent">
+              <SelectTrigger id="category-parent"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="root">无（一级分类）</SelectItem>
+                <SelectItem v-for="item in parentOptions" :key="item.id" :value="String(item.id)">{{ item.name }}</SelectItem>
+              </SelectContent>
+            </Select>
+            <p class="text-xs text-muted-foreground">{{ hasChildren ? "该分类下已有子分类，不能改为二级分类。" : "两级分类：二级分类会归入所选一级分类，只有一级分类可以设为首页推荐。" }}</p>
+          </div>
           <div class="grid gap-2"><Label for="category-slug"><span class="text-destructive">*</span> Slug</Label><Input id="category-slug" v-model="form.slug" required placeholder="输入名称后自动生成，可手动修改" @update:model-value="onSlug" /></div>
           <div v-if="editorLocale === 'zh-CN'" class="grid gap-2"><Label for="category-description">描述</Label><Input id="category-description" v-model="form.description" /></div>
           <div v-else-if="activeTranslation" class="grid gap-2"><Label for="category-description">描述（{{ localeLabel(editorLocale) }}）</Label><Input id="category-description" v-model="activeTranslation.description" /></div>
@@ -80,11 +93,12 @@ import { Input } from "@/components/ui/input";
 import Pagination from "@/components/ui/pagination/Pagination.vue";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 
 import { PlusIcon, RefreshCwIcon } from "@lucide/vue";
 import { slugify } from "@/lib/slugify";
 import { runTelefunc, userErrorMessage } from "@/lib/telefunc-client";
-import { onGetCatalogAdminData, onSaveCategory, onSetCategoryStatus } from "@/server/catalog/admin.telefunc";
+import { onGetCatalogAdminData, onSaveCategory, onSetCategoryFeatured, onSetCategoryStatus } from "@/server/catalog/admin.telefunc";
 
 type Catalog = Awaited<ReturnType<typeof onGetCatalogAdminData>>;
 type Category = Catalog["categories"][number];
@@ -102,6 +116,7 @@ const columns: AdminTableColumn<Category>[] = [
   { key: "slug", label: "Slug", class: "font-mono text-xs" },
   { key: "sort", label: "排序" },
   { key: "status", label: "状态" },
+  { key: "isFeatured", label: "推荐" },
 ];
 const categories = ref<Category[]>([]);
 const draftQuery = ref("");
@@ -112,15 +127,21 @@ const currentPage = ref(1);
 const pageSize = ref(10);
 const loading = ref(false);
 const saving = ref(false);
+const featuringId = ref<number | null>(null);
 const loadError = ref<string | null>(null);
 const dialogOpen = ref(false);
-const form = reactive({ id: undefined as number | undefined, name: "", slug: "", description: "", sort: 0 });
+const form = reactive({ id: undefined as number | undefined, name: "", slug: "", parentId: null as number | null, description: "", sort: 0 });
 const editorLocale = ref<EditorLocale>("zh-CN");
 const translations = reactive<Record<"zh-TW" | "en-US", CategoryTranslation>>({
   "zh-TW": { name: "", description: "" },
   "en-US": { name: "", description: "" },
 });
 const activeTranslation = computed(() => (editorLocale.value === "zh-CN" ? null : translations[editorLocale.value]));
+const parentOptions = computed(() => categories.value.filter((item) => item.parentId === null && item.slug !== "default" && item.id !== form.id));
+const hasChildren = computed(() => form.id !== undefined && categories.value.some((item) => item.parentId === form.id));
+function setParent(value: unknown) {
+  form.parentId = value === "root" || value === undefined ? null : Number(value);
+}
 const slugTouched = ref(false);
 const filteredCategories = computed(() => {
   const value = query.value.trim().toLowerCase();
@@ -151,7 +172,7 @@ function setEditorLocale(next: unknown) {
 function openCreate() { resetForm(); dialogOpen.value = true; }
 function openEdit(item: Category) {
   slugTouched.value = false;
-  Object.assign(form, { id: item.id, name: item.name, slug: item.slug, description: item.description ?? "", sort: item.sort });
+  Object.assign(form, { id: item.id, name: item.name, slug: item.slug, parentId: item.parentId ?? null, description: item.description ?? "", sort: item.sort });
   for (const locale of ["zh-TW", "en-US"] as const) {
     const content = item.translations?.[locale];
     translations[locale] = { name: content?.name ?? "", description: content?.description ?? "" };
@@ -161,9 +182,18 @@ function openEdit(item: Category) {
 }
 async function saveCategory() { saving.value = true; try { await runTelefunc(() => onSaveCategory({ ...form, translations: { ...translations } })); dialogOpen.value = false; resetForm(); await loadCategories(); } catch { /* runTelefunc 已显示统一错误提示。 */ } finally { saving.value = false; } }
 async function setStatus(item: Category) { try { await runTelefunc(() => onSetCategoryStatus({ id: item.id, status: item.status === "ACTIVE" ? "DISABLED" : "ACTIVE" })); await loadCategories(); } catch { /* runTelefunc 已显示统一错误提示。 */ } }
+async function setFeatured(item: Category, value: unknown) {
+  featuringId.value = item.id;
+  try {
+    await runTelefunc(() => onSetCategoryFeatured({ id: item.id, featured: value === true }), { successMessage: value === true ? "已设为首页推荐分类，其他分类已自动取消。" : "已取消推荐分类。" });
+    await loadCategories();
+  } catch { /* runTelefunc 已显示统一错误提示。 */ } finally {
+    featuringId.value = null;
+  }
+}
 function resetForm() {
   slugTouched.value = false;
-  Object.assign(form, { id: undefined, name: "", slug: "", description: "", sort: 0 });
+  Object.assign(form, { id: undefined, name: "", slug: "", parentId: null, description: "", sort: 0 });
   translations["zh-TW"] = { name: "", description: "" };
   translations["en-US"] = { name: "", description: "" };
   editorLocale.value = "zh-CN";

@@ -9,15 +9,15 @@
 - 不需要为了“可能存在的外部调用方”增加兼容适配层；除非任务明确要求对外公开 API 兼容，否则以当前代码库的新数据结构和新接口为准。
 - 数据库迁移完成后，业务代码应使用新的规范结构；旧数据库字段仅在确有历史数据读取、迁移回填或现有数据库约束需要时保留，不得继续作为新功能的首选写入结构。
 
-# Vike-CF 开发规范
+# CFFK 开发规范
 
-本规范适用于 `vike-cf` 的业务页面、Telefunc 接口和后台管理功能。目标是让页面交互、数据列表和错误反馈保持一致，避免在业务页面重复造 UI 或把临时反馈渲染成常驻内容。
+本规范适用于 `cffk` 的业务页面、Telefunc 接口和后台管理功能。目标是让页面交互、数据列表和错误反馈保持一致，避免在业务页面重复造 UI 或把临时反馈渲染成常驻内容。
 
 错误信息按本文第 5 节的三层规则处理：前端必须脱敏；数据库业务日志仅移除 `sign` 与密钥；未预期异常的完整接口信息和原始错误输出到 Cloudflare Workers Observability，供 root 在 Cloudflare 控制台排查。
 
 权限模型仅包含 `guest`、`user`、`root` 三种身份，且项目只保留一个 `root`。不新增多角色、权限点、审批或审计系统。
 
-管理员登录只能从 `/${ADMIN_PATH}` 入口发起，前端请求必须携带 `x-cffk-admin-login: 1`。公共 `/login` 命中 root 管理员账号时，服务端必须返回与普通错误密码完全一致的 `401 INVALID_EMAIL_OR_PASSWORD`，不得创建会话、跳转后台或暴露该账号的管理员身份；此规则用于减少管理员账号被公开登录入口爆破的风险。
+后台入口为 `/${ADMIN_PATH}`，管理员登录页由 `pages/@adminPath/+Page.vue` 提供；`+guard.server.ts` 负责校验路径段、未登录跳转入口页、非 root 重定向到 `?error=ADMIN_ACCESS_REQUIRED`。登录成功后统一进入 `/auth/continue`，由 `pages/auth/continue/+guard.server.ts` 将 root 送到 `/${ADMIN_PATH}/dash`、普通用户送回首页。公共 `/login` 与管理员入口共用同一 Better Auth 登录流程，不存在额外的管理员登录请求头；不要为管理员账号增加可被探测的登录分支或差异化的错误响应。
 
 删除数据库必须先备份。
 
@@ -102,20 +102,21 @@ import "vue-sonner/style.css";
 </VeeField>
 ```
 
-### 1.5 金额与货币单位
+### 1.5 金额、币种与单位
 
-金额采用明确的双层单位边界，禁止在同一业务边界混用“元”和“分”：
+金额采用明确的双层单位边界，禁止在同一业务边界混用“元”和最小货币单位：
 
-- 商城金额始终以人民币（CNY）结算，不做汇率换算。非简体中文界面在金额后显示小号 `CNY`（`components/storefront/CurrencyHint.vue`），避免用户误认为本币。
-- 如需展示外币估算，必须明确标注“估算 / estimated”，且不得用于下单或支付金额校验。
-
-- 数据库金额列、订单计算、库存和优惠结算、支付回调核验及支付渠道适配器内部，统一使用非负整数“分”。
-- 前端输入、页面展示、公开和后台 Telefunc 的业务 DTO、运营文案及校验提示，统一使用“元”。用户可见的标签、说明和错误信息不得出现“分”。
-- 元金额必须以最多两位小数的字符串传递，例如 `"12.30"`；不得以 JavaScript 浮点数作为金额契约。
-- 元与分只能通过 `lib/payment-utils.ts` 的 `parseAmountToCents()` 和 `formatCentsAsYuan()` 转换。禁止在业务表单、页面或 Telefunc 中散落使用 `Number(value) * 100`、`/ 100` 或自行四舍五入。
-- 固定优惠金额和最低订单金额按元处理；百分比优惠保持整数百分比。
-- 支付渠道适配器是唯一可以将内部“分”换算为第三方渠道金额单位的边界。
-- 新增或修改金额字段时，必须补充“元输入 -> 分存储”和“分读取 -> 元输出”的测试，并确认用户可见文案不出现“分”。
+- 商品与 SKU 价格、成本、固定优惠金额等基准金额以人民币（CNY）最小货币单位（分）存储；目标币种的小数位由 `lib/money.ts` 的 `currencyDecimals()` 决定（例如 JPY 为 0 位）。
+- 站点可在“系统配置 → 站点配置”切换展示与结算币种（`SUPPORTED_CURRENCIES`：CNY、USD、TWD、JPY、EUR、GBP），并配置单一汇率 `1 CNY = rate 目标币种`；切换前必须经过后台的换算预览与确认。
+- 前端输入、页面展示、公开和后台 Telefunc 的业务 DTO、运营文案及校验提示，统一使用目标币种金额字符串；用户可见的标签、说明和错误信息不得出现“分”。
+- 金额换算只能走固定入口，禁止在业务表单、页面或 Telefunc 中散落使用 `Number(value) * 100`、`/ 100` 或自行四舍五入：
+  - 元 ↔ 分（CNY 输入输出）：`lib/payment-utils.ts` 的 `parseAmountToCents()`、`formatCentsAsYuan()`。
+  - 基准币种 ↔ 站点币种：`lib/money.ts` 的 `convertFromBaseMinor()`、`convertToBaseMinor()`、`formatMinor()`。
+- 商城展示与下单金额按站点当前币种换算；支付渠道适配器是唯一可以将内部最小单位换算为第三方渠道金额单位的边界，展示币种与支付币种必须一致。
+- 非 CNY 币种时，`components/storefront/CurrencyHint.vue` 在金额后显示币种代码；CNY 不显示提示。
+- 订单必须快照下单时的 `currency`、`exchangeRate` 和 `baseAmount`（CNY 分）；读取历史订单、退款和对账只能使用快照值，不得按当前汇率重算。
+- 固定优惠金额和最低订单金额按元输入处理；百分比优惠保持整数百分比。
+- 新增或修改金额字段时，必须补充“元输入 → 最小单位存储”和“最小单位读取 → 元输出”的测试，并确认用户可见文案不出现“分”。
 
 ### 1.6 色彩
 
@@ -130,7 +131,11 @@ import "vue-sonner/style.css";
 首页（`pages/index/+Page.vue`）遵循以下固定结构与视觉规则：
 
 - 顶部固定导航：展示 Logo 与站点名称；首页不显示“首页”按钮，只显示“我的订单”和可选的联系支持。非首页公开页才提供返回首页入口。
-- 公告与搜索：不在 Hero 区重复展示站点名称；公告在左、商品搜索在右。搜索应与分类筛选同时生效。
+- 公告与搜索：不在 Hero 区重复展示站点名称；公告在左、商品搜索在右。搜索应与分类筛选同时生效。超过 30 个字符的公告使用跑马灯展示，图标后的“查看全文”链接打开弹窗展示完整公告内容。
+- 公告弹窗模式（后台“站点配置 → 公开商城内容”）：`off` 不弹出；`once`（轻提示）每个浏览器只弹一次，关闭后不再弹出，公告内容修改后会再次弹出（Cookie 记录公告版本）；`always`（强提示）在每次页面加载后第一次进入首页时弹出（刷新浏览器或新开标签页会重置），同一页面加载内的站内跳转返回首页不重复弹出。强提示不会写“已读”Cookie，因此从强提示改回轻提示时会重新出现一次。
+- 推荐分类：后台分类列表的“推荐”开关只能启用一个，且只有**一级分类**可以推荐；启用后首页分类筛选默认选中该分类，但仍可手动切到“全部”或其他分类。分类停用后自动取消推荐，公开数据中不可用时首页回退到“全部”。
+- 两级分类：`category.parentId` 为空表示一级分类；一级分类下可挂二级分类，禁止三级。后台分类列表按“一级 → 其子级”顺序展示，二级分类缩进显示；商品可挂在任意一级；首页只展示一行分类：一级分类直接作为按钮，带子分类的一级分类点击展开下拉菜单（含“全部”与各子分类），选中一级时展示该一级及其子分类的商品。停用一级分类前，其子分类下也不能有上架商品。
+- 默认分类（`slug = default`）只作为后台兜底：前台不渲染分类按钮、商品卡片也不显示该分类名，其中的商品归入“全部”。
 - 商品区：分类筛选与商品列表同处；商品卡片使用固定横向封面比例，未配置封面时使用 `assets/product_img.jpg`，图片以 `object-cover` 填满图片区。
 - 商品卡片仅展示分类、名称/副标题、库存或发货说明与价格；点击整张卡片进入商品详情，不额外堆叠重复的“查看商品”按钮。
 - 色彩：遵循全站色彩规范。缺货状态使用 Logo 橙色（`text-orange-500`），普通库存说明使用 `text-muted-foreground`；不得使用 `text-destructive`。
@@ -184,9 +189,9 @@ async function deleteRow() {
 - 商品（名称/副标题/详情）、SKU（名称）、分类（名称/描述）和站点（副标题/公告/页脚/下单提示/客服联系方式）的译文保存在各自的 `translationsJson` 列，不拆表、不新增查询。
 - 公开 DTO 用 `lib/i18n/localized-text.ts` 的 `buildLocalizedText*()` 一次性携带三种语言，组件按当前 `locale` 取值；切换语言只更新响应式状态，不得刷新页面。
 - 服务端内部判断（下单快照、邮件变量）继续用 `readContentTranslations()` + `localizeContentText()`，按字段回退到原列（简体中文）。
-- 后台在商品编辑器、分类、系统设置中用“编辑语言”维护译文；新增可译字段时必须复用 `PRODUCT_TRANSLATION_FIELDS` / `CATEGORY_TRANSLATION_FIELDS` / `SITE_TRANSLATION_FIELDS` 白名单。
+- 后台在商品编辑器、分类、系统设置中用“编辑语言”维护译文；新增可译字段时必须复用 `PRODUCT_TRANSLATION_FIELDS` / `SKU_TRANSLATION_FIELDS` / `CATEGORY_TRANSLATION_FIELDS` / `SITE_TRANSLATION_FIELDS` 白名单。
 - 下单时按 `order.locale` 写入 `productNameSnapshot`，使订单、邮件与历史快照和买家看到的语言一致。
-- 支付渠道的默认名称（支付宝 / 易支付）在商城侧按语言显示；管理员自定义过的名称原样显示，不覆盖。后台列表仍显示 D1 中的名称。
+- 支付渠道实例由管理员配置两个名称：`name` 用于后台内部识别和订单快照，`displayName` 用于前台支付按钮。`displayName` 必填，可同时维护 `zh-TW` / `en-US` 译文，前台按当前语言取值；同一收款类型可以配置多个实例。后台支付列表只展示已添加的实例，不再按支付类型预置固定行。收款类型创建后不可修改，连接参数、展示名和启用状态仍可编辑。
 - 内置默认分类（`slug = default`）不允许后台编辑，其名称使用 `lib/i18n/category-names.ts` 的本地化标签（General / 預設分類）。
 - Slug、价格、封面、客服联系方式和自定义代码不参与翻译。
 - Telefunc 入参类型不要使用带连字符的字面量联合键（例如 `Record<"zh-TW" | "en-US", ...>`）：Telefunc 的 shield 会生成 `en-US: ...` 这类未加引号的非法代码。统一使用 `ContentTranslations`（字符串索引 + 运行时校验）。
@@ -203,7 +208,7 @@ async function deleteRow() {
 4. `lib/i18n/<locale>.ts`：新建字典并 `satisfies Messages`，key 必须与 `zh-CN.ts` 完全一致（含占位符）。
 5. `lib/storefront-preferences.ts`：在 `locales` 映射中加入新字典（类型会报错）。
 6. `lib/i18n/error-messages/<locale>.ts`：补齐全部错误码；在 `error-messages/index.ts` 注册（类型会报错）。
-7. `lib/i18n/seo.ts`、`lib/i18n/payment-providers.ts`、`lib/i18n/category-names.ts`：分别补 SEO 兜底文案、支付渠道默认名、默认分类标签（均为 `Record<StorefrontLocale, ...>`，类型会报错）。
+7. `lib/i18n/seo.ts`、`lib/i18n/category-names.ts`：分别补 SEO 兜底文案、默认分类标签（均为 `Record<StorefrontLocale, ...>`，类型会报错）。
 8. `lib/i18n/localized-text.ts` 的 `buildLocalizedText*()` 与 `server/catalog/public.ts` 的 `categoryNameMap()`：返回的是 `LocalizedText`，漏 key 会编译报错。
 
 #### 2. 内容翻译的读写（不会报错，需手动补）
@@ -241,21 +246,26 @@ async function deleteRow() {
 - **一级菜单**是业务分组，只负责归类，不生成同名页面或 URL。它对应稳定路由前缀和 `pages/@adminPath/<prefix>/` 目录。
 - **二级菜单**是侧栏在一级分组下显示的可访问项。二级模块的首页为 `/<prefix>/<module>`。
 - **三级菜单**是二级模块的内部页面，路径为 `/<prefix>/<module>/<page>`。三级项只在该模块内部导航显示，绝不与二级项并列显示在侧栏，也不能有第二个入口。
-- 仅不属于业务分组的独立页面可使用根级路径，例如 `/dash`、`/orders`。
+- 仅不属于业务分组的独立页面可使用根级路径，例如 `/dash`、`/orders`、`/users`、`/account`。
 - URL 必须与 `pages/@adminPath` 的相对目录一一对应；一个页面只能有一个正式 URL。修改路径时移动真实目录、更新集中元数据和调用方、删除旧目录。不得保留兼容跳转、别名 URL、平行路径或重复菜单入口。
 
-当前正式结构：
+当前正式结构（必须与 `lib/admin-navigation.ts` 和 `pages/@adminPath` 目录一致）：
 
 | 一级菜单 | 正式路由前缀 | 页面目录 | 二级项 | 三级项 |
 | --- | --- | --- | --- | --- |
 | 面板 | `/dash` | `pages/@adminPath/dash` | 面板 | 无 |
-| 商品管理 | `/catalog/*` | `pages/@adminPath/catalog` | 分类、商品、卡密、折扣码 | 无 |
+| 商品管理 | `/catalog/*` | `pages/@adminPath/catalog` | 分类管理、商品列表、卡密管理、优惠券管理 | 商品新增 `/catalog/products/new`、商品编辑 `/catalog/products/:id`（编辑器页，不在侧栏列出） |
+| 供应商管理 | `/suppliers/*` | `pages/@adminPath/suppliers` | 供应商账号、供应商商品、供应商订单 | 无 |
 | 订单管理 | `/orders` | `pages/@adminPath/orders` | 订单管理 | 无 |
-| 推送管理 | `/push/*` | `pages/@adminPath/push` | 推送配置、消息模板、电子邮件、微信三方、Telegram、发送日志 | 电子邮件：邮件统计、通道配置 |
-| 系统配置 | `/system/*` | `pages/@adminPath/system` | 支付渠道、媒体存储、站点配置、安全配置、任务 | 无 |
-| 用户管理 | — | — | 当前不提供用户或管理员管理页面；唯一 root 仅由 `adminBootstrap(id=1)` 指定 | 无 |
+| 用户管理 | `/users` | `pages/@adminPath/users` | 用户管理 | 无 |
+| 推送管理 | `/push/*` | `pages/@adminPath/push` | 推送配置、消息模板、电子邮件、微信三方、Telegram、发送日志 | 电子邮件：邮件统计 `/push/email`、通道配置 `/push/email/post-office` |
+| 系统配置 | `/system/*` | `pages/@adminPath/system` | 支付配置、媒体存储、站点配置、安全配置、定时任务 | 支付配置：支付日志 `/system/payments/payment-logs` |
 
-电子邮件模块的唯一首页为 `/push/email`；其三级页面只能为 `/push/email/post-office`。消息模板是 `/push/templates` 的推送管理二级页面。不得再创建 `/mail/*`、`/notifications/*`、`/push/email/overview` 或任何兼容入口。
+侧栏底部的用户菜单还提供独立的账户设置页 `/account`（`pages/@adminPath/account`），它不从属于任何一级分组。唯一 root 仍由 `adminBootstrap(id=1)` 指定，初始化时通过 `bindRoot()` 绑定。
+
+电子邮件模块的唯一首页为 `/push/email`；其三级页面只能为 `/push/email/post-office`。消息模板是 `/push/templates` 的推送管理二级页面。支付配置与支付日志共用 `PaymentSettingsLayout`，支付日志是支付配置的三级页面。不得再创建 `/mail/*`、`/notifications/*`、`/push/email/overview` 或任何兼容入口。
+
+`/system/security` 的 Turnstile 部分有两层独立语义：环境变量 `TURNSTILE_SITE_KEY` + `TURNSTILE_SECRET_KEY` 同时配置后，登录、注册、找回密码、修改邮箱与匿名订单验证码自动校验；“下单验证”开关（`siteSetting.checkoutTurnstileEnabled`，默认关闭）单独决定商品页下单是否额外要求 Turnstile 令牌。下单校验在 `server/payment/checkout.telefunc.ts` 中调用 `isCheckoutTurnstileRequired()`，令牌通过 `PaymentCreateInput.turnstileToken` 传入，商品页用 `useTurnstile()` 渲染 widget；开关关闭时即使环境变量已配置也不校验。
 
 ### 2.2 集中元数据
 
@@ -275,7 +285,7 @@ async function deleteRow() {
 - `title` 用于侧栏、模块导航和面包屑。
 - `pageTitle` 和 `description` 用于 `AdminPageHeader` 或模块布局的页头。
 - `AdminSidebar`、后台 Layout 与模块内部导航只能引用这些集中定义，不得复制标题或维护页面私有路由映射。
-- 二级模块以 `AdminNavigationModule` 定义其三级页面；模块首页元数据和三级页元数据都在 `adminPages` 注册。
+- 电子邮件二级模块以 `AdminNavigationModule` 定义其三级页面；支付配置的三级页（支付日志）同样在 `adminPages` 注册，并由 `PaymentSettingsLayout` 渲染同组二级导航。模块首页元数据和三级页元数据都在 `adminPages` 注册。
 
 新增或调整后台页面时：
 
@@ -289,7 +299,7 @@ async function deleteRow() {
 
 ## 3. 后台列表规范
 
-### 2.1 必须使用 `AdminDataTable`
+### 3.1 必须使用 `AdminDataTable`
 
 所有后台管理中的实体列表（商品、订单、卡密、优惠码、媒体文件、推送记录等）必须使用：
 
@@ -304,7 +314,7 @@ async function deleteRow() {
 
 详细 API 见 [components.md](./components.md)。实体列表没有行操作时必须传 `:show-actions="false"`；仪表盘摘要表不是实体管理列表，可使用基础 `Table`。
 
-### 2.2 一项业务字段对应一列
+### 3.2 一项业务字段对应一列
 
 `columns` 必须让每一个业务字段对应单独的列。例如卡密列表应拆成：`商品`、`卡密预览`、`批次`、`状态`、`订单`、`创建时间`，不能把多项信息堆叠在一个 `#cell-*` 单元格中。
 
@@ -322,7 +332,7 @@ const columns: AdminTableColumn<CardRow>[] = [
 
 仅当字段需要格式化时使用 `#cell-{key}` 插槽，例如状态 Badge、金额、日期或截断文本。不要为了布局把其它字段塞入该插槽。
 
-### 2.3 工具栏与筛选布局
+### 3.3 工具栏与筛选布局
 
 - 工具栏放在 `#toolbar`。
 - 筛选条件与页面操作分组展示；筛选项置于左侧，新增、刷新、导入等页面操作按钮统一置于右侧。仅有操作按钮时，仍使用占满工具栏宽度的右对齐操作组。
@@ -332,7 +342,7 @@ const columns: AdminTableColumn<CardRow>[] = [
 - 搜索、重置应显式触发请求；筛选选择框不应通过关闭菜单等隐式事件请求数据。
 - 更改任意查询条件或每页条数时，将页码重置为第 1 页。
 
-### 2.4 敏感字段的列表投影
+### 3.4 敏感字段的列表投影
 
 列表接口只能返回页面所需字段。密钥、卡密全文、令牌、密码、支付敏感信息等不得直接返回给列表 UI。
 
@@ -508,7 +518,7 @@ await runTelefunc(
 
 - 成功时按需显示 `successMessage`；
 - 已知业务错误码从 `lib/error-messages.ts` 按当前界面语言映射为 Toast；
-- 未知业务错误、网络传输失败、Telefunc 服务端 `500` 等显示统一文案：`接口异常，请稍后重试。`；
+- 未知业务错误、网络传输失败、Telefunc 服务端 `500` 等显示统一文案：`操作暂时无法完成，请稍后再试。`（来自错误文案字典的 `REQUEST_FAILED`）；
 - 显示 Toast 后重新抛出异常，以便页面在 `finally` 里恢复 loading/saving 状态。
 
 调用方只保留空的 `catch`（防止未处理 Promise）或仅处理页面状态；不要再次显示错误 Toast：
@@ -551,10 +561,11 @@ Hono、Telefunc 与 Vike SSR / `+data.server.ts` 的未预期异常都必须保�
 
 ### 5.6 部署构建、迁移与验收
 
-本项目是 Vike/Vite Worker：`wrangler deploy` 只上传已经生成的部署产物；它不会代替 `bun run build` 构建应用源码。`vike build` 会生成供 Wrangler 使用的部署配置和产物，因此手动部署必须走项目脚本：
+本项目是 Vike/Vite Worker：`wrangler deploy` 只上传已经生成的部署产物，不会自动代替 `vike build` 构建应用源码。`vike build` 会生成供 Wrangler 使用的部署配置和产物，因此手动部署必须走项目脚本：
 
-- `bun run deploy`：依次执行远程 D1 迁移、远程种子、构建、`wrangler deploy`。仅用于需要初始化种子数据的新环境；已有生产环境不应无确认地重复写入种子。
-- `bun run up`：依次执行远程 D1 迁移、构建、`wrangler deploy`，用于已有环境的常规发布。
+- `bun run build`：依次执行 `db:generate` 和 `vike build`，生成迁移与部署产物。
+- `bun run deploy`：依次执行远程 D1 迁移、远程种子和 `wrangler deploy`；它不包含 `vike build`，执行前必须已有当前源码的构建产物（或先执行 `bun run build`）。仅用于需要初始化种子数据的新环境；已有生产环境不应无确认地重复写入种子。
+- `bun run up`：依次执行远程 D1 迁移、`vike build` 和 `wrangler deploy`，用于已有环境的常规发布。
 - 不要以裸 `wrangler deploy` 代替上述脚本，也不要假设旧的 `dist` 可以代表当前源码。
 
 README 中的 **Deploy to Cloudflare** 按钮使用 Workers Builds：Cloudflare 克隆仓库、读取 Wrangler 配置并自动创建所需绑定资源，然后构建并部署。它会从 `package.json` 识别并在配置页预填 `build`、`deploy` 脚本；部署者可以修改或接受这些命令。因此不能假定该按钮固定执行 `bun run deploy`，也不能假定它忽略构建。使用该按钮前必须在配置页核对实际 build/deploy 命令；D1 迁移必须由已确认的 deploy 脚本执行，并使用绑定名 `DB`，不能只依赖 Worker 发布自动完成迁移。
@@ -611,6 +622,8 @@ return body.data;
 
 消息模板以简体中文为默认正文，`templateJson.translations` 保存 `zh-TW` / `en-US` 版本；客户消息按收件人语言选择，管理员消息固定简体中文。模板新增语言时必须在后台“推送管理 → 消息模板”中编辑，不得在代码里硬编码第二套文案。
 
+`templateJson.format` 为 `text`（默认）或 `html`，对整个模板的所有语言生效。HTML 模式下正文是管理员编写的可信 HTML，`{{变量}}` 的值由 `renderPushTemplate()` 自动做 HTML 转义并把换行转换为 `<br>`；电子邮件按 HTML 发送并附带 `htmlToText()` 生成的纯文本回退，微信三方与 Telegram 只发送该纯文本，避免把标签原样发出去。
+
 ## 7. 新功能完成前检查
 
 验证强度必须与改动范围和风险匹配，禁止每次小改动都机械执行完整生产构建：
@@ -626,6 +639,6 @@ return body.data;
 1. 对修改的 `.vue` / `.ts` 文件运行 diagnostics。
 2. 按上述改动分级执行针对性测试、lint 或 build；不能新增 warning 或 error。
 3. 新增或调整后台页时，确认 `adminPages` 的 `title`、`path`、`pageTitle`、`description` 完整，且页面通过 `AdminPageHeader` 或模块布局读取它们。
-5. 手动验证至少一个成功路径、一个输入错误路径和一个破坏性操作确认路径。
-6. 运行相关 `tests/**/*.test.ts`：管理授权必须覆盖 guest / user / root，前端错误必须验证未知原始错误不透出，数据库日志必须验证 `sign` 与密钥不入库；未预期异常的测试应验证完整请求与堆栈会交给 Observability 输出。
-7. 检查列表响应和前端错误未泄露敏感字段、原始异常或密钥；数据库日志已移除 `sign` 与密钥；部署后在 Workers Observability 查询完整接口信息，并确认筛选、分页、空状态和 Toast 行为符合本规范。
+4. 手动验证至少一个成功路径、一个输入错误路径和一个破坏性操作确认路径。
+5. 运行相关 `tests/**/*.test.ts`：管理授权必须覆盖 guest / user / root，前端错误必须验证未知原始错误不透出，数据库日志必须验证 `sign` 与密钥不入库；未预期异常的测试应验证完整请求与堆栈会交给 Observability 输出。
+6. 检查列表响应和前端错误未泄露敏感字段、原始异常或密钥；数据库日志已移除 `sign` 与密钥；部署后在 Workers Observability 查询完整接口信息，并确认筛选、分页、空状态和 Toast 行为符合本规范。

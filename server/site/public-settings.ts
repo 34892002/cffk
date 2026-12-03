@@ -7,6 +7,8 @@ import { BASE_CURRENCY, isCurrencyCode, isValidExchangeRate, type CurrencyCode }
 
 export { SITE_TRANSLATION_FIELDS };
 
+export type NoticePopupMode = "off" | "once" | "always";
+
 export type PublicSiteSettings = {
   name: string;
   subtitle: LocalizedNullableText;
@@ -14,7 +16,7 @@ export type PublicSiteSettings = {
   logo: string | null;
   logoIcon: string | null;
   notice: LocalizedNullableText;
-  noticePopupEnabled: boolean;
+  noticePopupMode: NoticePopupMode;
   supportContact: LocalizedText;
   footerText: LocalizedText;
   orderNotice: LocalizedNullableText;
@@ -43,6 +45,7 @@ const defaultSettings: SiteSettingRecord = {
   logoIcon: null,
   notice: null,
   noticePopupEnabled: false,
+  noticePopupAlways: false,
   supportContact: null,
   footerText: null,
   orderNotice: null,
@@ -50,6 +53,7 @@ const defaultSettings: SiteSettingRecord = {
   footerCode: null,
   translationsJson: null,
   registrationEnabled: false,
+  checkoutTurnstileEnabled: false,
   timezone: "Asia/Shanghai",
   currency: BASE_CURRENCY,
   exchangeRate: 1,
@@ -85,7 +89,7 @@ export function toPublicSiteSettings(record: SiteSettingRecord): PublicSiteSetti
     logo: record.logo,
     logoIcon: record.logoIcon || record.logo,
     notice: buildLocalizedOptionalText(record.notice, translations, "notice"),
-    noticePopupEnabled: record.noticePopupEnabled === true,
+    noticePopupMode: record.noticePopupEnabled !== true ? "off" : record.noticePopupAlways === true ? "always" : "once",
     supportContact: buildLocalizedText(record.supportContact?.trim() || DEFAULT_SUPPORT_CONTACT, translations, "supportContact"),
     footerText: buildLocalizedText(record.footerText?.trim() || DEFAULT_FOOTER_TEXT, translations, "footerText"),
     orderNotice: buildLocalizedOptionalText(record.orderNotice, translations, "orderNotice"),

@@ -39,7 +39,7 @@ export const adminPages = {
     title: "分类管理",
     path: "/catalog/categories",
     pageTitle: "分类管理",
-    description: "管理商品分类、排序和启用状态。",
+    description: "管理商品分类、排序、启用状态与首页推荐分类。",
   },
   products: {
     title: "商品列表",

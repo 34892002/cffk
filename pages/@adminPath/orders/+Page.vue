@@ -26,6 +26,7 @@
       <template #cell-quantity="{ value }"><span>{{ value }}</span></template>
       <template #cell-deliveryType="{ value }"><span class="text-sm">{{ deliveryTypeLabel(value) }}</span></template>
       <template #cell-contactValue="{ value }"><span class="text-sm text-muted-foreground">{{ value || "-" }}</span></template>
+      <template #cell-paymentProviderName="{ row }"><span class="text-sm">{{ row.paymentProviderNameSnapshot || row.paymentProvider }}<span v-if="row.paymentChannel" class="text-xs text-muted-foreground"> · {{ paymentChannelLabel(row.paymentChannel) }}</span></span></template>
       <template #cell-amount="{ row }">{{ row.amount }}</template>
       <template #cell-delivery="{ row }"><Badge :variant="row.deliveryStatus === 'FAILED' ? 'destructive' : row.deliveryStatus === 'DELIVERED' ? 'default' : 'secondary'">{{ deliveryLabel(row.deliveryStatus) }}</Badge></template>
       <template #cell-status="{ row }"><Badge :variant="statusVariant(row.status)">{{ statusLabel(row.status) }}</Badge></template>
@@ -72,6 +73,10 @@
                       <dd class="mt-1 font-medium">{{ detail.order.discountCodeStr || "未使用" }}</dd>
                     </div>
                     <div>
+                      <dt class="text-xs text-muted-foreground">支付渠道</dt>
+                      <dd class="mt-1 font-medium">{{ detail.order.paymentProviderNameSnapshot || detail.order.paymentProvider }}{{ detail.order.paymentChannel ? ` · ${paymentChannelLabel(detail.order.paymentChannel)}` : "" }}</dd>
+                    </div>
+                    <div>
                       <dt class="text-xs text-muted-foreground">订单金额</dt>
                       <dd class="mt-1 text-base font-semibold">{{ detail.order.amount }}</dd>
                     </div>
@@ -113,6 +118,15 @@
                     <div class="min-w-0">
                       <dt class="text-xs text-muted-foreground">买家备注</dt>
                       <dd class="mt-1 whitespace-pre-wrap wrap-break-word">{{ detail.order.buyerNote || "无" }}</dd>
+                    </div>
+                    <div v-if="detail.order.customFields.length" class="mt-5 min-w-0 border-t pt-5">
+                      <dt class="text-xs text-muted-foreground">买家填写信息</dt>
+                      <dd class="mt-2 grid gap-3">
+                        <div v-for="field in detail.order.customFields" :key="field.id" class="min-w-0">
+                          <p class="text-xs text-muted-foreground">{{ field.label }}</p>
+                          <p class="mt-1 whitespace-pre-wrap wrap-break-word">{{ field.displayValue ?? field.value }}</p>
+                        </div>
+                      </dd>
                     </div>
                   </dl>
                 </CardContent>
@@ -230,7 +244,7 @@ const deliveryContents = computed(() => detail.value?.deliveries.flatMap((item) 
   }
 }) ?? []);
 const columns: AdminTableColumn<Order>[] = [
-  { key: "orderNo", label: "订单" }, { key: "productName", label: "商品" }, { key: "quantity", label: "数量" }, { key: "deliveryType", label: "发货方式" }, { key: "contactValue", label: "联系方式" }, { key: "amount", label: "金额" }, { key: "delivery", label: "发货" }, { key: "status", label: "订单状态" }, { key: "createdAt", label: "创建时间" },
+  { key: "orderNo", label: "订单" }, { key: "productName", label: "商品" }, { key: "quantity", label: "数量" }, { key: "deliveryType", label: "发货方式" }, { key: "contactValue", label: "联系方式" }, { key: "paymentProviderName", label: "收款渠道" }, { key: "amount", label: "金额" }, { key: "delivery", label: "发货" }, { key: "status", label: "订单状态" }, { key: "createdAt", label: "创建时间" },
 ];
 const orders = ref<Order[]>([]); const detail = ref<Detail | null>(null); const detailOpen = ref(false); const loading = ref(false); const delivering = ref(false); const replenishingOrderId = ref<number | null>(null); const replenishDialogOpen = ref(false); const replenishTarget = ref<Order | null>(null); const page = ref(1); const pageSize = ref(10); const total = ref(0); const deliveryOpen = ref(false); const deliveryOrderId = ref<number | null>(null); const deliveryContent = ref("");
 const selectedIds = ref<string[]>([]); const actionDialogOpen = ref(false); const actionBusy = ref(false); const actionMode = ref<"DELETE_SELECTED" | "DELETE_FILTERED" | "CLOSE_PENDING">("DELETE_SELECTED");
@@ -315,6 +329,7 @@ function paymentLabel(value: Order["paymentStatus"]) { return { UNPAID: "待支�
 function statusLabel(value: Order["status"]) { return { PENDING: "待支付", PAID: "已支付", DELIVERED: "已完成", CLOSED: "已关闭", FAILED: "发货失败" }[value]; }
 function statusVariant(value: Order["status"]): "default" | "secondary" | "destructive" | "outline" { return value === "FAILED" ? "destructive" : value === "CLOSED" ? "outline" : value === "PENDING" ? "secondary" : "default"; }
 function deliveryLabel(value: Order["deliveryStatus"]) { return { NOT_DELIVERED: "未发货", DELIVERING: "发货中", DELIVERED: "已发货", FAILED: "发货失败" }[value]; }
+function paymentChannelLabel(value: string) { return ({ web: "网页/H5", wap: "H5", face_to_face: "当面付", alipay: "支付宝", wxpay: "微信", qqpay: "QQ 钱包" } as Record<string, string>)[value] ?? value; }
 function deliveryTypeLabel(value: unknown) {
   return { CARD_AUTO: "自动卡密", FIXED_CARD: "固定内容", MANUAL: "人工发货", EXPRESS: "快递发货", SUPPLIER: "供应商履约" }[value as Order["deliveryType"]] ?? "-";
 }

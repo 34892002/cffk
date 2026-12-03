@@ -134,8 +134,12 @@ function result(provider: "EPAY", values: Omit<PaymentNotifyResult, "provider">)
   return { provider, ...values };
 }
 
+function epayType(channel?: string) {
+  return channel === "wxpay" ? "wxpay" : channel === "qqpay" ? "qqpay" : "alipay";
+}
+
 function legacyCreate(config: EpayConfig, input: { orderNo: string; amount: number; subject: string; notifyUrl: string; returnUrl: string; channel?: string }): PaymentResult {
-  const values = { pid: config.pid, type: input.channel === "wxpay" ? "wxpay" : "alipay", out_trade_no: input.orderNo, notify_url: input.notifyUrl, return_url: input.returnUrl, name: input.subject, money: (input.amount / 100).toFixed(2) };
+  const values = { pid: config.pid, type: epayType(input.channel), out_trade_no: input.orderNo, notify_url: input.notifyUrl, return_url: input.returnUrl, name: input.subject, money: (input.amount / 100).toFixed(2) };
   const signature = legacySign(values, config.key);
   return { mode: "redirect", url: `${endpoint(config, "/submit.php")}?${new URLSearchParams({ ...values, sign: signature, sign_type: "MD5" })}`, paymentOrderNo: input.orderNo };
 }
@@ -146,7 +150,7 @@ async function createRsa(config: EpayConfig, input: { orderNo: string; amount: n
   const values: Values = {
     pid: config.pid,
     method: "jump",
-    type: input.channel === "wxpay" ? "wxpay" : "alipay",
+    type: epayType(input.channel),
     out_trade_no: input.orderNo,
     notify_url: input.notifyUrl,
     return_url: input.returnUrl,

@@ -34,7 +34,7 @@
                     </Button>
                   </div>
                 </div>
-                <p v-if="requiresPayment && !methods.length" class="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{{ messages.productCheckout.noPaymentMethod }}</p>
+                <p v-if="!methods.length" class="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{{ messages.productCheckout.noAvailablePaymentChannel }}</p>
                 <label class="grid min-w-0 gap-2 text-sm font-medium"><span class="flex items-center gap-1"><span class="text-destructive">*</span> {{ messages.productCheckout.contactEmail }}</span><Input v-model="contactValue" type="email" autocomplete="email" required /></label>
                 <label class="grid min-w-0 gap-2 text-sm font-medium"><span class="flex items-center gap-1"><span class="text-destructive">*</span> {{ messages.productCheckout.quantity }}</span><Input v-model.number="quantity" type="number" :min="selectedSku.minBuy" :max="purchaseLimit" required /><span v-if="isStockLimited" class="text-xs font-normal text-muted-foreground">{{ t(messages.productCheckout.availableStock, { count: availableStock }) }}</span></label>
                 <FieldSet v-if="selectedSku.deliveryType === 'EXPRESS'" class="min-w-0 gap-4">
@@ -68,7 +68,22 @@
                 <div class="grid gap-2 text-sm font-medium"><span>{{ messages.productCheckout.discountCode }}</span><div class="flex gap-2"><Input v-model="discountCode" autocomplete="off" @keydown.enter.prevent="onApplyDiscount" /><Button type="button" variant="outline" :disabled="discountApplying || !discountCode.trim()" @click="onApplyDiscount">{{ discountApplying ? messages.productCheckout.applyingDiscount : messages.productCheckout.applyDiscount }}</Button></div></div>
                 <div v-if="discountPreview" class="grid gap-1 rounded-md border bg-muted/30 p-3 text-sm"><div class="flex justify-between gap-4"><span class="text-muted-foreground">{{ messages.productCheckout.originalAmount }}</span><span>{{ discountPreview.originalAmount }}</span></div><div class="flex justify-between gap-4"><span class="text-muted-foreground">{{ t(messages.productCheckout.appliedDiscount, { code: discountPreview.code }) }}</span><span class="text-destructive">-{{ discountPreview.discountAmount }}</span></div><div class="flex justify-between gap-4 border-t pt-2 font-medium"><span>{{ messages.productCheckout.amountDue }}</span><span>{{ discountPreview.finalAmount }}<CurrencyHint /></span></div></div>
                 <label class="grid gap-2 text-sm font-medium">{{ messages.productCheckout.buyerNote }}<Textarea v-model="buyerNote" rows="3" /></label>
-              </CardContent><CardFooter class="flex-col items-stretch gap-3"><Button type="submit" :disabled="loading || isOutOfStock || (requiresPayment && !methods.length)">{{ loading ? messages.productCheckout.processingOrder : isOutOfStock ? messages.storefront.outOfStock : requiresPayment ? messages.productCheckout.submitAndPay : messages.productCheckout.createFreeOrder }}</Button><p class="text-xs text-muted-foreground">{{ messages.productCheckout.paymentAmountNotice }}</p></CardFooter>
+                <div v-if="data.customFields.length" class="grid gap-3">
+                  <p class="text-sm font-medium">{{ messages.productCheckout.customFieldsTitle }}</p>
+                  <label v-for="field in data.customFields" :key="field.id" class="grid gap-2 text-sm font-medium">
+                    <span class="flex items-center gap-1"><span v-if="field.required" class="text-destructive">*</span>{{ customFieldLabel(field) }}</span>
+                    <Select v-if="field.type === 'select'" :model-value="customFieldValues[field.id]" @update:model-value="setCustomFieldValue(field.id, $event)">
+                      <SelectTrigger :aria-label="customFieldLabel(field)"><SelectValue :placeholder="customFieldPlaceholder(field) || messages.productCheckout.selectPlaceholder" /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem v-for="option in field.options" :key="option.id" :value="option.id">{{ customFieldOptionLabel(option) }}</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <Input v-else-if="field.type === 'number'" :model-value="customFieldValues[field.id]" type="number" inputmode="decimal" step="any" :placeholder="customFieldPlaceholder(field)" @update:model-value="setCustomFieldValue(field.id, $event)" />
+                    <Input v-else :model-value="customFieldValues[field.id]" :placeholder="customFieldPlaceholder(field)" autocomplete="off" maxlength="500" @update:model-value="setCustomFieldValue(field.id, $event)" />
+                  </label>
+                </div>
+                <div v-if="checkoutTurnstileEnabled && turnstileSiteKey" ref="turnstileElement" class="min-h-16" />
+              </CardContent><CardFooter class="flex-col items-stretch gap-3"><Button type="submit" :loading="loading" :disabled="loading || isOutOfStock || !methods.length">{{ loading ? messages.productCheckout.processingOrder : isOutOfStock ? messages.storefront.outOfStock : requiresPayment ? messages.productCheckout.submitAndPay : messages.productCheckout.createFreeOrder }}</Button><p class="text-xs text-muted-foreground">{{ messages.productCheckout.paymentAmountNotice }}</p></CardFooter>
             </form>
           </Card>
         </aside>
@@ -102,7 +117,7 @@
   </main>
 </template>
 <script lang="ts" setup>
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onMounted, reactive, ref, watch } from "vue";
 import { toTypedSchema } from "@vee-validate/zod";
 import { Field as VeeField, useForm } from "vee-validate";
 import { z } from "zod";
@@ -130,12 +145,13 @@ import { useStorefrontPreferences } from "@/lib/storefront-preferences";
 import { saveGuestOrder } from "@/lib/local-orders";
 import { cacheQrPayment } from "@/lib/payment-utils";
 import { runTelefunc, userErrorMessage } from "@/lib/telefunc-client";
+import { customFieldInputText } from "@/lib/custom-fields";
+import { useTurnstile } from "@/lib/use-turnstile";
 import { onCreateAddress, onListAddresses } from "@/server/address/index.telefunc";
 import { onPreviewDiscount } from "@/server/discount/preview.telefunc";
-import { displayPaymentProviderName } from "@/lib/i18n/payment-providers";
 import { pickLocalizedOptionalText, pickLocalizedText } from "@/lib/i18n/localized-text";
 import { onCreatePayment } from "@/server/payment/checkout.telefunc";
-import type { PaymentChannel, PaymentProviderKind } from "@/server/payment/registry";
+import type { PaymentChannel } from "@/server/payment/registry";
 import type { Data } from "./+data.server";
 const { messages, t, locale } = useStorefrontPreferences();
 const data = useData<Data>();
@@ -144,18 +160,32 @@ const productSubtitle = computed(() => (data.subtitle ? pickLocalizedOptionalTex
 const productDescription = computed(() => (data.description ? pickLocalizedOptionalText(data.description, locale.value) : null));
 const productCategoryName = computed(() => (data.categoryName ? pickLocalizedOptionalText(data.categoryName, locale.value) : null));
 function skuName(sku: Data["skus"][number]) { return pickLocalizedText(sku.name, locale.value); }
+function customFieldLabel(field: Data["customFields"][number]) { return pickLocalizedText(field.label, locale.value); }
+function customFieldPlaceholder(field: Data["customFields"][number]) { return pickLocalizedText(field.placeholder, locale.value) || undefined; }
+function customFieldOptionLabel(option: Data["customFields"][number]["options"][number]) { return pickLocalizedText(option.label, locale.value); }
+function setCustomFieldValue(id: string, value: unknown) { customFieldValues[id] = customFieldInputText(value); }
+function customFieldText(id: string) { return customFieldInputText(customFieldValues[id]); }
 const pageContext = usePageContext() as ReturnType<typeof usePageContext> & { user?: { id: string; email?: string | null } | null };
 const user = pageContext.user ?? null;
+const {
+  element: turnstileElement,
+  siteKey: turnstileSiteKey,
+  token: turnstileToken,
+  checkoutEnabled: checkoutTurnstileEnabled,
+  load: loadTurnstile,
+  reset: resetTurnstile,
+} = useTurnstile();
 type Address = Awaited<ReturnType<typeof onListAddresses>>[number];
 type SavedAddress = Address | LocalAddress;
 type AddressForm = { recipientName: string; phone: string; country: string; province: string; city: string; district: string; addressLine: string; postalCode: string };
-type PaymentMethod = { key: string; provider: PaymentProviderKind; channel?: PaymentChannel; name: string };
+type PaymentMethod = { key: string; paymentProviderId: number; channel?: PaymentChannel; name: string; multiChannel: boolean };
 const methods = computed<PaymentMethod[]>(() => data.paymentProviders.flatMap((provider): PaymentMethod[] => {
-  const name = displayPaymentProviderName(provider.provider, provider.name, locale.value);
-  return provider.channels.length ? provider.channels.map((channel) => ({ key: `${provider.provider}:${channel}`, provider: provider.provider, channel, name })) : [{ key: `${provider.provider}:`, provider: provider.provider, name }];
+  const name = pickLocalizedText(provider.displayName, locale.value);
+  const multiChannel = provider.channels.length > 1;
+  return provider.channels.length ? provider.channels.map((channel) => ({ key: `${provider.id}:${channel}`, paymentProviderId: provider.id, channel, name, multiChannel })) : [{ key: `${provider.id}:`, paymentProviderId: provider.id, name, multiChannel }];
 }));
 function methodLabel(item: PaymentMethod) {
-  if (!item.channel) return item.name;
+  if (!item.channel || !item.multiChannel) return item.name;
   const channel = channelLabel(item.channel);
   return locale.value === "en-US" ? `${item.name} (${channel})` : `${item.name}（${channel}）`;
 }
@@ -168,7 +198,7 @@ const deliveryHint = computed(() => {
 const descriptionRef = ref<HTMLElement | null>(null); const previewImage = ref<{ src: string; alt: string } | null>(null);
 const selectedMethod = ref(methods.value[0]?.key ?? ""); const selectedSkuId = ref(String(data.skus[0]?.id ?? "")); const selectedSku = computed(() => data.skus.find((sku) => String(sku.id) === selectedSkuId.value) ?? data.skus[0] ?? data); const quantity = ref(selectedSku.value.minBuy);
 watch(selectedSku, (sku) => { if (sku) { quantity.value = sku.minBuy; discountPreview.value = null; } });
-const contactValue = ref(user?.email?.trim() ?? ""); const discountCode = ref(""); const buyerNote = ref(""); const discountApplying = ref(false); type DiscountPreview = Awaited<ReturnType<typeof onPreviewDiscount>>; const discountPreview = ref<DiscountPreview | null>(null); const loading = ref(false);
+const contactValue = ref(user?.email?.trim() ?? ""); const discountCode = ref(""); const buyerNote = ref(""); const customFieldValues = reactive<Record<string, string>>({}); const discountApplying = ref(false); type DiscountPreview = Awaited<ReturnType<typeof onPreviewDiscount>>; const discountPreview = ref<DiscountPreview | null>(null); const loading = ref(false);
 const addresses = ref<SavedAddress[]>([]); const addressesLoading = ref(false); const selectedAddress = ref("new"); const previousAddressSelection = ref("new"); const clearAddressesDialogOpen = ref(false); const savingAddress = ref(false);
 const addressSchema = z.object({ recipientName: z.string().trim().min(1, messages.value.productCheckout.validation.recipientNameRequired).max(100), phone: z.string().trim().regex(/^[0-9+()\-\s]{5,32}$/, messages.value.productCheckout.validation.phoneInvalid), country: z.string().trim().min(1, messages.value.productCheckout.validation.countryRequired).max(100), province: z.string().trim().min(1, messages.value.productCheckout.validation.provinceRequired).max(100), city: z.string().trim().min(1, messages.value.productCheckout.validation.cityRequired).max(100), district: z.string().trim().min(1, messages.value.productCheckout.validation.districtRequired).max(100), addressLine: z.string().trim().min(1, messages.value.productCheckout.validation.addressLineRequired).max(500), postalCode: z.string().trim().max(20).refine((value) => !value || /^[A-Za-z0-9][A-Za-z0-9\- ]{0,19}$/.test(value), messages.value.productCheckout.validation.postalCodeInvalid) });
 const { handleSubmit, validate, values } = useForm<AddressForm>({ validationSchema: toTypedSchema(addressSchema), initialValues: { recipientName: "", phone: "", country: messages.value.productCheckout.address.defaultCountry, province: "", city: "", district: "", addressLine: "", postalCode: "" }, keepValuesOnUnmount: true });
@@ -182,7 +212,7 @@ const isOutOfStock = computed(() => isStockLimited.value && availableStock.value
 watch([discountCode, quantity], () => { discountPreview.value = null; });
 function previewDescriptionImage(event: MouseEvent) { const image = event.target instanceof HTMLImageElement ? event.target : null; if (image && descriptionRef.value?.contains(image)) previewImage.value = { src: image.currentSrc || image.src, alt: image.alt || productName.value }; }
 async function onApplyDiscount() { const code = discountCode.value; if (!code.trim()) return; const requestedQuantity = quantity.value; const requestedSkuId = selectedSku.value.id; discountPreview.value = null; discountApplying.value = true; try { const preview = await runTelefunc(() => onPreviewDiscount({ productId: data.id, productSkuId: requestedSkuId, quantity: requestedQuantity, discountCode: code }), { notifyError: false }); if (discountCode.value === code && quantity.value === requestedQuantity && selectedSku.value.id === requestedSkuId) discountPreview.value = preview; } catch (cause) { if (discountCode.value === code && quantity.value === requestedQuantity && selectedSku.value.id === requestedSkuId) toast.error(userErrorMessage(cause, messages.value.productCheckout.discountPreviewFailed)); } finally { discountApplying.value = false; } }
-async function onSubmit(address: AddressForm) { if (isOutOfStock.value || (isStockLimited.value && quantity.value > availableStock.value)) { toast.error(messages.value.productCheckout.insufficientStock); return; } if (discountCode.value.trim() && !discountPreview.value) { toast.info(messages.value.productCheckout.applyDiscountFirst); return; } const method = methods.value.find((item) => item.key === selectedMethod.value); if (!method && requiresPayment.value) { toast.error(messages.value.productCheckout.noPaymentMethod); return; } const savedAddress = addresses.value.find((item) => String(item.id) === selectedAddress.value); const useStoredAddress = selectedSku.value.deliveryType === "EXPRESS" && selectedAddress.value !== "new" && savedAddress; const expressAddress = selectedSku.value.deliveryType === "EXPRESS" ? (useStoredAddress ? (user ? { addressId: Number(savedAddress.id) } : { address: { recipientName: savedAddress.recipientName, phone: savedAddress.phone, country: savedAddress.country, province: savedAddress.province, city: savedAddress.city, district: savedAddress.district, addressLine: savedAddress.addressLine, postalCode: savedAddress.postalCode || undefined } }) : { address: { ...address, postalCode: address.postalCode || undefined } }) : {}; loading.value = true; try { const created = await runTelefunc(() => onCreatePayment({ productId: data.id, productSkuId: selectedSku.value.id, quantity: quantity.value, paymentProvider: method?.provider ?? "ALIPAY", paymentChannel: method?.channel, contactType: "EMAIL", contactValue: contactValue.value, ...expressAddress, discountCode: discountPreview.value?.code, buyerNote: buyerNote.value }), { notifyError: false }); if (!pageContext.user) saveGuestOrder(contactValue.value, { orderNo: created.orderNo, productName: productName.value, amount: requiresPayment.value ? (discountPreview.value?.finalAmount ?? selectedSku.value.price) : "0.00", createdAt: new Date().toISOString() }); if (created.payment?.mode === "redirect" && created.payment.url) { window.location.assign(created.payment.url); return; } if (created.payment?.mode === "qr") { cacheQrPayment(created); window.location.assign(`/checkout?orderNo=${encodeURIComponent(created.orderNo)}`); return; } window.location.assign(`${pageContext.user ? "/account/order" : "/order"}?orderNo=${encodeURIComponent(created.orderNo)}`); } catch (cause) { toast.error(userErrorMessage(cause, messages.value.productCheckout.orderSubmissionFailed)); } finally { loading.value = false; } }
+async function onSubmit(address: AddressForm) { if (isOutOfStock.value || (isStockLimited.value && quantity.value > availableStock.value)) { toast.error(messages.value.productCheckout.insufficientStock); return; } if (discountCode.value.trim() && !discountPreview.value) { toast.info(messages.value.productCheckout.applyDiscountFirst); return; } const method = methods.value.find((item) => item.key === selectedMethod.value); if (!method) { toast.error(messages.value.productCheckout.noAvailablePaymentChannel); return; } if (checkoutTurnstileEnabled.value && turnstileSiteKey.value && !turnstileToken.value) { toast.error(messages.value.productCheckout.turnstileRequired); return; } const customFields = data.customFields.map((field) => ({ id: field.id, value: customFieldText(field.id).trim() })); if (data.customFields.some((field) => field.required && !customFieldText(field.id).trim())) { toast.error(messages.value.productCheckout.customFieldRequired); return; } if (data.customFields.some((field) => field.type === "number" && customFieldText(field.id).trim() && !Number.isFinite(Number(customFieldText(field.id))))) { toast.error(messages.value.productCheckout.customFieldNumberInvalid); return; } if (data.customFields.some((field) => { const value = customFieldText(field.id).trim(); if (!value || !field.pattern) return false; try { return !new RegExp(field.pattern).test(value); } catch { return true; } })) { toast.error(messages.value.productCheckout.customFieldPatternInvalid); return; } const savedAddress = addresses.value.find((item) => String(item.id) === selectedAddress.value); const useStoredAddress = selectedSku.value.deliveryType === "EXPRESS" && selectedAddress.value !== "new" && savedAddress; const expressAddress = selectedSku.value.deliveryType === "EXPRESS" ? (useStoredAddress ? (user ? { addressId: Number(savedAddress.id) } : { address: { recipientName: savedAddress.recipientName, phone: savedAddress.phone, country: savedAddress.country, province: savedAddress.province, city: savedAddress.city, district: savedAddress.district, addressLine: savedAddress.addressLine, postalCode: savedAddress.postalCode || undefined } }) : { address: { ...address, postalCode: address.postalCode || undefined } }) : {}; loading.value = true; try { const created = await runTelefunc(() => onCreatePayment({ productId: data.id, productSkuId: selectedSku.value.id, quantity: quantity.value, paymentProviderId: method.paymentProviderId, paymentChannel: method.channel, turnstileToken: turnstileToken.value || undefined, contactType: "EMAIL", contactValue: contactValue.value, ...expressAddress, discountCode: discountPreview.value?.code, buyerNote: buyerNote.value, customFields, customFieldsVersion: data.customFieldsVersion }), { notifyError: false }); if (!pageContext.user) saveGuestOrder(contactValue.value, { orderNo: created.orderNo, productName: productName.value, amount: requiresPayment.value ? (discountPreview.value?.finalAmount ?? selectedSku.value.price) : "0.00", createdAt: new Date().toISOString() }); if (created.payment?.mode === "redirect" && created.payment.url) { window.location.assign(created.payment.url); return; } if (created.payment?.mode === "qr") { cacheQrPayment(created); window.location.assign(`/checkout?orderNo=${encodeURIComponent(created.orderNo)}`); return; } window.location.assign(`${pageContext.user ? "/account/order" : "/order"}?orderNo=${encodeURIComponent(created.orderNo)}`); } catch (cause) { resetTurnstile(); toast.error(userErrorMessage(cause, messages.value.productCheckout.orderSubmissionFailed)); } finally { loading.value = false; } }
 const submitAddress = handleSubmit(onSubmit, () => toast.error(messages.value.productCheckout.shippingAddressIncomplete));
 function submit(event: Event) {
   const requiresAddressForm = selectedSku.value.deliveryType === "EXPRESS" && (!user || selectedAddress.value === "new" || !addresses.value.length);
@@ -194,6 +224,6 @@ function onAddressSelectionChange(value: unknown) { if (value === "clear-local-a
 function confirmClearSavedAddresses() { if (!clearLocalAddresses()) { toast.error(messages.value.productCheckout.clearAddressesFailed); return; } addresses.value = []; selectedAddress.value = "new"; clearAddressesDialogOpen.value = false; toast.success(messages.value.productCheckout.addressesCleared); }
 async function loadAddresses() { if (selectedSku.value.deliveryType !== "EXPRESS") return; addressesLoading.value = true; try { addresses.value = user ? await runTelefunc(() => onListAddresses(), { notifyError: false }) : getLocalAddresses(); const preferred = addresses.value.find((item) => item.isDefault) ?? addresses.value[0]; selectedAddress.value = preferred ? String(preferred.id) : "new"; } catch (cause) { toast.error(userErrorMessage(cause, messages.value.productCheckout.addressLoadFailed)); selectedAddress.value = "new"; } finally { addressesLoading.value = false; } }
 function addressSummary(address: SavedAddress) { return `${address.province}${address.city}${address.district}${address.addressLine}`; }
-onMounted(loadAddresses);
-function channelLabel(channel: string) { return ({ web: messages.value.productCheckout.paymentChannels.web, wap: messages.value.productCheckout.paymentChannels.wap, face_to_face: messages.value.productCheckout.paymentChannels.faceToFace, alipay: messages.value.productCheckout.paymentChannels.alipay, wxpay: messages.value.productCheckout.paymentChannels.wxpay } as Record<string, string>)[channel] ?? channel; }
+onMounted(() => { void loadAddresses(); void loadTurnstile().catch(() => undefined); });
+function channelLabel(channel: string) { return ({ web: messages.value.productCheckout.paymentChannels.web, wap: messages.value.productCheckout.paymentChannels.wap, face_to_face: messages.value.productCheckout.paymentChannels.faceToFace, alipay: messages.value.productCheckout.paymentChannels.alipay, wxpay: messages.value.productCheckout.paymentChannels.wxpay, qqpay: messages.value.productCheckout.paymentChannels.qqpay } as Record<string, string>)[channel] ?? channel; }
 </script>

@@ -143,15 +143,22 @@
                 <Textarea id="site-notice" v-model="activeTranslation.notice" rows="3" maxlength="2000" placeholder="展示在商城首页的公告内容。" />
               </Field>
 
-              <VeeField v-slot="{ componentField }" name="noticePopupEnabled">
-                <Field orientation="horizontal" class="rounded-md border px-4 py-3">
+              <div class="rounded-md border px-4 py-3">
+                <div class="flex flex-wrap items-center justify-between gap-3">
                   <div class="grid flex-1 gap-1">
-                    <FieldLabel for="notice-popup-enabled">首页公告弹窗</FieldLabel>
-                    <FieldDescription class="max-w-prose">开启后，访客进入商城首页会以弹窗展示当前语言的公告；关闭后不再弹出，修改公告内容后会再次弹出。</FieldDescription>
+                    <FieldLabel for="notice-popup-mode">首页公告弹窗</FieldLabel>
+                    <FieldDescription class="max-w-prose">{{ noticePopupModeDescription }}</FieldDescription>
                   </div>
-                  <Switch id="notice-popup-enabled" :model-value="componentField.modelValue" @update:model-value="componentField['onUpdate:modelValue']" />
-                </Field>
-              </VeeField>
+                  <Select :model-value="noticePopupMode" @update:model-value="setNoticePopupMode">
+                    <SelectTrigger id="notice-popup-mode" class="w-40 shrink-0"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="off">关闭</SelectItem>
+                      <SelectItem value="once">轻提示</SelectItem>
+                      <SelectItem value="always">强提示</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
 
               <div class="grid gap-4 md:grid-cols-2">
                 <VeeField v-slot="{ componentField, errors }" name="supportContact" :validate-on-input="true">
@@ -348,6 +355,7 @@ const formSchema = toTypedSchema(z.object({
   logo: optionalImageUrl,
   notice: z.string().trim().max(2_000, "首页公告不能超过 2,000 个字符。"),
   noticePopupEnabled: z.boolean(),
+  noticePopupAlways: z.boolean(),
   supportContact: z.string().trim().max(2_000, "客服联系方式不能超过 2,000 个字符。"),
   footerText: z.string().trim().max(1_000, "页脚文案不能超过 1,000 个字符。"),
   orderNotice: z.string().trim().max(2_000, "下单提示不能超过 2,000 个字符。"),
@@ -364,6 +372,7 @@ type FormValues = {
   logoIcon: string;
   notice: string;
   noticePopupEnabled: boolean;
+  noticePopupAlways: boolean;
   supportContact: string;
   footerText: string;
   orderNotice: string;
@@ -404,6 +413,7 @@ const initialValues: FormValues = {
   logoIcon: "",
   notice: "",
   noticePopupEnabled: false,
+  noticePopupAlways: false,
   supportContact: "",
   footerText: "",
   orderNotice: "",
@@ -413,7 +423,24 @@ const initialValues: FormValues = {
   timezone: "Asia/Shanghai",
 };
 
-const { handleSubmit, resetForm, setFieldValue } = useForm<FormValues>({ validationSchema: formSchema, initialValues });
+const { values, handleSubmit, resetForm, setFieldValue } = useForm<FormValues>({ validationSchema: formSchema, initialValues });
+
+type NoticePopupMode = "off" | "once" | "always";
+const noticePopupMode = computed<NoticePopupMode>({
+  get: () => (!values.noticePopupEnabled ? "off" : values.noticePopupAlways ? "always" : "once"),
+  set: (mode) => {
+    setFieldValue("noticePopupEnabled", mode !== "off");
+    setFieldValue("noticePopupAlways", mode === "always");
+  },
+});
+const noticePopupModeDescription = computed(() => {
+  if (noticePopupMode.value === "off") return "关闭后，商城首页不会弹出公告。";
+  if (noticePopupMode.value === "always") return "每次刷新浏览器或新开标签页后，第一次进入商城首页时弹出；站内跳转返回首页不会重复弹出。";
+  return "每个浏览器只弹出一次；访客关闭后不再弹出，修改公告内容后会在下次访问时再次弹出。";
+});
+function setNoticePopupMode(value: unknown) {
+  if (value === "off" || value === "once" || value === "always") noticePopupMode.value = value;
+}
 const loading = ref(false);
 const error = ref<string | null>(null);
 const mediaPickerTarget = ref<"logo" | "logoIcon" | null>(null);
@@ -517,6 +544,7 @@ function toFormValues(settings: Awaited<ReturnType<typeof onGetSiteSettings>>): 
     logoIcon: settings.logoIcon ?? "",
     notice: settings.notice ?? "",
     noticePopupEnabled: settings.noticePopupEnabled === true,
+    noticePopupAlways: settings.noticePopupAlways === true,
     supportContact: settings.supportContact ?? "",
     footerText: settings.footerText ?? "",
     orderNotice: settings.orderNotice ?? "",

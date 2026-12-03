@@ -1,7 +1,47 @@
 export const PUSH_MAX_ATTEMPTS = 3;
 
-export function renderPushTemplate(template: string, variables: Record<string, string | number>) {
-  return template.replace(/\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}/g, (_match, key: string) => String(variables[key] ?? ""));
+export type PushTemplateFormat = "text" | "html";
+
+/** HTML-escape a value before it is interpolated into an HTML template. */
+export function escapeHtml(value: string) {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+/**
+ * `text` templates interpolate values verbatim. `html` templates escape the
+ * substituted values and keep line breaks, so buyer input can never inject markup.
+ */
+export function renderPushTemplate(template: string, variables: Record<string, string | number>, format: PushTemplateFormat = "text") {
+  return template.replace(/\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}/g, (_match, key: string) => {
+    const value = String(variables[key] ?? "");
+    return format === "html" ? escapeHtml(value).replace(/\r?\n/g, "<br>") : value;
+  });
+}
+
+/** Plain-text fallback for HTML templates (mail text part and non-email channels). */
+export function htmlToText(html: string) {
+  return html
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<(head|style|script|title)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, "")
+    .replace(/<\s*(br|hr)\s*\/?>/gi, "\n")
+    .replace(/<\s*\/\s*(td|th)\s*>/gi, " ")
+    .replace(/<\s*\/\s*(p|div|tr|li|h[1-6]|blockquote)\s*>/gi, "\n")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&apos;/gi, "'")
+    .replace(/&#0*39;/gi, "'")
+    .replace(/&amp;/gi, "&")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 }
 
 export function pushRetryDelayMs(attemptCount: number) {
@@ -18,13 +58,14 @@ export function buildSmtpTransport(input: { host: string; port: number; secure: 
   };
 }
 
-export function buildSmtpMessage(input: { from: string; fromName?: string; to: string; replyTo?: string; subject: string; body: string }) {
+export function buildSmtpMessage(input: { from: string; fromName?: string; to: string; replyTo?: string; subject: string; text?: string; html?: string }) {
   return {
     from: { email: input.from, ...(input.fromName ? { name: input.fromName } : {}) },
     to: input.to,
     reply: input.replyTo || undefined,
     subject: input.subject,
-    text: input.body,
+    ...(input.text !== undefined ? { text: input.text } : {}),
+    ...(input.html !== undefined ? { html: input.html } : {}),
   };
 }
 

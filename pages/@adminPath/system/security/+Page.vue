@@ -71,6 +71,13 @@
         <section v-else aria-labelledby="turnstile-title" class="grid gap-6">
           <div><h2 id="turnstile-title" class="text-xl font-semibold tracking-normal">Cloudflare Turnstile</h2><p class="mt-1 text-sm text-muted-foreground">为登录、注册、找回密码、修改邮箱与匿名订单验证码增加人机验证，降低自动化撞库、爆破与邮件轰炸风险。</p></div>
           <Alert :class="status.turnstile.enabled ? undefined : 'border-orange-500/30 bg-orange-500/10 text-orange-600 dark:text-orange-400'"><ShieldCheckIcon v-if="status.turnstile.enabled" class="size-4" /><ShieldAlertIcon v-else class="size-4" /><AlertTitle>{{ status.turnstile.enabled ? "Turnstile 已启用" : "Turnstile 未完整配置" }}</AlertTitle><AlertDescription :class="status.turnstile.enabled ? undefined : 'text-orange-600 dark:text-orange-400'">{{ status.turnstile.enabled ? "登录、注册、找回密码、修改邮箱与匿名订单验证码会强制校验 Turnstile 令牌。" : "须同时配置「站点密钥」和「密钥」才会启用。" }}</AlertDescription></Alert>
+          <Field orientation="horizontal" class="items-center justify-between rounded-md border p-4">
+            <div class="grid gap-1">
+              <FieldLabel for="checkout-turnstile">下单验证</FieldLabel>
+              <p class="text-xs text-muted-foreground">开启后，买家提交订单前必须通过 Turnstile 人机验证；默认关闭。</p>
+            </div>
+            <Switch id="checkout-turnstile" :model-value="status.turnstile.checkoutEnabled" :disabled="!status.turnstile.enabled || savingTurnstile" @update:model-value="toggleCheckoutTurnstile" />
+          </Field>
           <div class="rounded-md border bg-muted/30 p-4 text-sm leading-6">
             <p>获取位置：Cloudflare Dashboard → <span class="font-medium">Turnstile</span> → 选择站点 → <span class="font-medium">Widget 密钥</span>。</p>
             <ul class="mt-3 grid gap-2">
@@ -94,11 +101,13 @@ import { ShieldAlertIcon, ShieldCheckIcon } from "@lucide/vue";
 import AdminPageHeader from "@/components/admin/AdminPageHeader.vue";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { authClient } from "@/lib/auth-client";
 import { runTelefunc, userErrorMessage } from "@/lib/telefunc-client";
-import { onGetSecurityStatus } from "@/server/security/admin.telefunc";
+import { onGetSecurityStatus, onSetCheckoutTurnstileEnabled } from "@/server/security/admin.telefunc";
 
 const sections = [
   { value: "two-factor", label: "双重认证" },
@@ -112,6 +121,7 @@ const code = ref("");
 const currentPassword = ref("");
 const loading = ref(false);
 const statusLoading = ref(false);
+const savingTurnstile = ref(false);
 const loadError = ref<string | null>(null);
 
 async function loadStatus({ initial = false } = {}) {
@@ -197,6 +207,20 @@ async function disableTwoFactor() {
     toast.error(authErrorMessage(cause));
   } finally {
     loading.value = false;
+  }
+}
+
+async function toggleCheckoutTurnstile(value: unknown) {
+  if (!status.value || savingTurnstile.value) return;
+  const enabled = value === true;
+  savingTurnstile.value = true;
+  try {
+    const result = await runTelefunc(() => onSetCheckoutTurnstileEnabled({ enabled }), { successMessage: enabled ? "下单验证已开启。" : "下单验证已关闭。" });
+    status.value.turnstile.checkoutEnabled = result.checkoutEnabled;
+  } catch {
+    /* runTelefunc owns feedback */
+  } finally {
+    savingTurnstile.value = false;
   }
 }
 

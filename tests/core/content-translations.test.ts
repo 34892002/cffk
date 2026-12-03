@@ -3,6 +3,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { localizeContentText, readContentTranslations, serializeContentTranslations } from "../../lib/content-translations.ts";
 import { getPublicCatalog, getPublicProductDetail } from "../../server/catalog/public.ts";
 import { toPublicSiteSettings } from "../../server/site/public-settings.ts";
+import { seedProduct } from "../helpers/fixtures.ts";
 import { createTestDatabase } from "../helpers/sqlite-d1.ts";
 
 const databases: Array<ReturnType<typeof createTestDatabase>> = [];
@@ -82,11 +83,15 @@ describe("localized catalog", () => {
     context.sqlite.query("INSERT INTO category (name, slug, status, sort, translationsJson, createdAt, updatedAt) VALUES (?, ?, 'ACTIVE', 0, ?, ?, ?)")
       .run("卡密分类", "cards", JSON.stringify({ "en-US": { name: "Cards EN", description: "Category EN" } }), now, now);
     const category = context.sqlite.query("SELECT id FROM category WHERE slug = 'cards'").get() as { id: number };
-    context.sqlite.query("INSERT INTO product_v2 (categoryId, name, slug, subtitle, description, status, sort, translationsJson, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, 'ACTIVE', 0, ?, ?, ?)")
-      .run(category.id, "卡密商品", "card", "中文副标题", "<p>中文详情</p>", JSON.stringify({ "en-US": { name: "Card EN", subtitle: "Sub EN", description: "<p>EN details</p>" } }), now, now);
-    const product = context.sqlite.query("SELECT id FROM product_v2 WHERE slug = 'card'").get() as { id: number };
-    context.sqlite.query("INSERT INTO productSku (productId, name, price, status, deliveryType, fixedDeliveryContent, minBuy, maxBuy, sort, translationsJson, createdAt, updatedAt) VALUES (?, 'Default', 1000, 'ACTIVE', 'FIXED_CARD', 'KEY', 1, 1, 0, ?, ?, ?)")
-      .run(product.id, JSON.stringify({ "en-US": { name: "Default EN" } }), now, now);
+    seedProduct(context.sqlite, {
+      categoryId: category.id,
+      name: "卡密商品",
+      slug: "card",
+      subtitle: "中文副标题",
+      description: "<p>中文详情</p>",
+      translationsJson: JSON.stringify({ "en-US": { name: "Card EN", subtitle: "Sub EN", description: "<p>EN details</p>" } }),
+      sku: { price: 1000, fixedDeliveryContent: "KEY", translationsJson: JSON.stringify({ "en-US": { name: "Default EN" } }) },
+    });
     return context;
   }
 

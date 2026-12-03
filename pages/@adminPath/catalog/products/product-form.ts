@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { slugify } from "@/lib/slugify";
 import type { ContentTranslations } from "@/lib/content-translations";
+import type { CustomFieldConfig } from "@/lib/custom-fields";
 
 import type { onGetProductAdminDetail } from "@/server/catalog/admin.telefunc";
 
@@ -53,7 +54,7 @@ export type ProductSkuDraftInput = {
   sort: number;
 };
 
-export function formToSaveInput(form: ProductForm, skus: ProductSkuDraftInput[], deliveryType: ProductDeliveryType, translations?: ContentTranslations) {
+export function formToSaveInput(form: ProductForm, skus: ProductSkuDraftInput[], deliveryType: ProductDeliveryType, translations?: ContentTranslations, customFields: CustomFieldConfig[] = [], paymentProviderIds: number[] | null = null) {
   // 发货方式在数据模型中仍属于 SKU；后台商品只允许一种方式，因此提交时统一写入每个 SKU。
   return {
     id: form.id,
@@ -70,5 +71,7 @@ export function formToSaveInput(form: ProductForm, skus: ProductSkuDraftInput[],
     deliveryType,
     skus,
     translations,
+    customFields,
+    paymentProviderIds,
   };
 }

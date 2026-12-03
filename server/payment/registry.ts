@@ -13,7 +13,7 @@ import {
 } from "@/lib/config-schemas";
 
 export type PaymentProviderKind = "ALIPAY" | "EPAY" | "BEPUSDT" | "STRIPE" | "HASHPAY" | "PERPAY";
-export type PaymentChannel = "web" | "wap" | "face_to_face" | "alipay" | "wxpay";
+export type PaymentChannel = "web" | "wap" | "face_to_face" | "alipay" | "wxpay" | "qqpay";
 
 
 export type ProviderDefinition = {
@@ -74,7 +74,7 @@ export const paymentProviderDefinitions: Record<PaymentProviderKind, ProviderDef
       { key: "key", label: "商户密钥（MD5）", type: "password", required: true, secret: true, visibleWhen: { key: "signType", in: ["MD5"] } },
       { key: "merchantPrivateKey", label: "商户私钥（RSA）", type: "textarea", required: true, secret: true, visibleWhen: { key: "signType", in: ["RSA"] }, description: "商户后台 API 信息页生成的商户私钥，支持裸 Base64 或 PKCS#8 PEM（不支持 PKCS#1）。" },
       { key: "platformPublicKey", label: "平台公钥（RSA）", type: "textarea", required: true, visibleWhen: { key: "signType", in: ["RSA"] }, description: "用于校验平台响应和异步通知签名；若创建支付报签名失败，请确认商户后台已开通 RSA 并复制最新公钥。" },
-      { key: "epayChannels", label: "支付子渠道", type: "multi_select", required: true, min: 1, options: [{ label: "支付宝", value: "alipay" }, { label: "微信", value: "wxpay" }] },
+      { key: "epayChannels", label: "支付子渠道", type: "multi_select", required: true, min: 1, options: [{ label: "支付宝", value: "alipay" }, { label: "微信", value: "wxpay" }, { label: "QQ 钱包", value: "qqpay" }] },
       common.notifyUrl,
       common.returnUrl,
     ],
@@ -143,27 +143,28 @@ export function getProviderDefinition(provider: string) {
   return paymentProviderDefinitions[provider as PaymentProviderKind];
 }
 
-export function getPaymentUrlPaths(provider: PaymentProviderKind) {
+export function getPaymentUrlPaths(provider: PaymentProviderKind, instanceKey?: string) {
+  const base = paymentNotifyPaths[provider] ?? "";
   return {
-    notifyUrl: paymentNotifyPaths[provider] ?? "",
+    notifyUrl: base && instanceKey ? `${base}/${encodeURIComponent(instanceKey)}` : base,
     returnUrl: "/payment-result",
   };
 }
 
-export function getPaymentUrlDefaults(provider: PaymentProviderKind, siteUrl: string | null | undefined) {
+export function getPaymentUrlDefaults(provider: PaymentProviderKind, siteUrl: string | null | undefined, instanceKey?: string) {
   if (!siteUrl) return { notifyUrl: "", returnUrl: "" };
   const origin = new URL(siteUrl).origin;
-  const paths = getPaymentUrlPaths(provider);
+  const paths = getPaymentUrlPaths(provider, instanceKey);
   return {
     notifyUrl: `${origin}${paths.notifyUrl}`,
     returnUrl: `${origin}${paths.returnUrl}`,
   };
 }
 
-export function resolvePaymentUrls(provider: PaymentProviderKind, siteUrl: string | null | undefined, values: Record<string, unknown>) {
+export function resolvePaymentUrls(provider: PaymentProviderKind, siteUrl: string | null | undefined, values: Record<string, unknown>, instanceKey?: string) {
   if (!siteUrl) return { notifyUrl: "", returnUrl: "" };
   const origin = new URL(siteUrl).origin;
-  const paths = getPaymentUrlPaths(provider);
+  const paths = getPaymentUrlPaths(provider, instanceKey);
   const rawReturnUrl = typeof values.returnUrl === "string" && values.returnUrl.trim() ? values.returnUrl.trim() : paths.returnUrl;
   let returnPath: string;
   try {
@@ -178,7 +179,7 @@ export function resolvePaymentUrls(provider: PaymentProviderKind, siteUrl: strin
   };
 }
 
-export function getPaymentNotifyPath(provider: PaymentProviderKind) {
+export function getLegacyPaymentNotifyPath(provider: PaymentProviderKind) {
   return paymentNotifyPaths[provider] ?? "";
 }
 

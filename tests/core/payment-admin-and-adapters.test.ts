@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { createHash, createHmac, createVerify, generateKeyPairSync, sign as signData } from "node:crypto";
 // @ts-expect-error Tests run with Bun, while this project intentionally omits Bun's global type package.
 import { test } from "bun:test";
-import { AppError } from "../../lib/app-error";
 import { canonicalizeAlipayParameters } from "../../lib/payment-utils";
 import { mergePaymentProviderConfig, mergePaymentUrls, rebasePaymentUrl } from "../../server/payment/admin.telefunc";
 import { parseEpayConfig, parseHashpayConfig } from "../../lib/config-schemas";
@@ -10,6 +9,7 @@ import { createProviderAdapter } from "../../server/payment/providers";
 import { normalizePaymentCallbackPayload } from "../../server/payment/callback-payload";
 import { paymentCallbackResponse } from "../../server/payment/callback-service";
 import { getPaymentUrlDefaults, parseProviderConfig, resolvePaymentUrls } from "../../server/payment/registry";
+import { captureErrorCode } from "../helpers/assertions.ts";
 
 const testKeyPair = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const testPrivateKey = testKeyPair.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
@@ -44,15 +44,6 @@ const epayConfig = {
   notifyUrl: "https://shop.example/payments/epay",
   returnUrl: "https://shop.example/payment-result",
 };
-
-function appErrorCode(operation: () => unknown) {
-  try {
-    operation();
-    return null;
-  } catch (cause) {
-    return cause instanceof AppError ? cause.code : null;
-  }
-}
 
 test("payment URL defaults use the configured site origin and fixed provider paths", () => {
   assert.deepEqual(getPaymentUrlDefaults("EPAY", "https://shop.example.com/store/"), {
@@ -116,19 +107,19 @@ test("payment URLs use the current site origin for legacy and path values", () =
 });
 
 test("payment URL validation identifies the invalid field", () => {
-  assert.equal(appErrorCode(() => mergePaymentUrls("EPAY", "https://shop.example", {
+  assert.equal(captureErrorCode(() => mergePaymentUrls("EPAY", "https://shop.example", {
     notifyUrl: "https://shop.example/api/payments/alipay/notify",
     returnUrl: "https://shop.example/payment-result",
   })), "PAYMENT_NOTIFY_URL_INVALID");
-  assert.equal(appErrorCode(() => mergePaymentUrls("EPAY", "https://shop.example", {
+  assert.equal(captureErrorCode(() => mergePaymentUrls("EPAY", "https://shop.example", {
     notifyUrl: "https://shop.example/api/payments/epay/notify/unused",
     returnUrl: "https://shop.example/payment-result",
   })), "PAYMENT_NOTIFY_URL_INVALID");
-  assert.equal(appErrorCode(() => mergePaymentUrls("EPAY", "https://shop.example", {
+  assert.equal(captureErrorCode(() => mergePaymentUrls("EPAY", "https://shop.example", {
     notifyUrl: "https://shop.example/api/payments/epay/notify?test=1",
     returnUrl: "https://shop.example/payment-result",
   })), "PAYMENT_NOTIFY_URL_INVALID");
-  assert.equal(appErrorCode(() => mergePaymentUrls("EPAY", "https://shop.example", {
+  assert.equal(captureErrorCode(() => mergePaymentUrls("EPAY", "https://shop.example", {
     notifyUrl: "https://shop.example/api/payments/epay/notify",
     returnUrl: "https://other.example/payment-result",
   })), "PAYMENT_RETURN_URL_INVALID");
@@ -158,7 +149,7 @@ test("payment provider config preserves, replaces, and clears sensitive values",
   assert.equal(repaired.key, "replacement-secret");
   assert.equal("unknown" in repaired, false);
 
-  assert.equal(appErrorCode(() => mergePaymentProviderConfig({
+  assert.equal(captureErrorCode(() => mergePaymentProviderConfig({
     provider: "EPAY",
     currentConfigJson: JSON.stringify(epayConfig),
     values: { pid: epayConfig.pid, baseUrl: epayConfig.baseUrl, key: null, epayChannels: epayConfig.epayChannels, notifyUrl: epayConfig.notifyUrl, returnUrl: epayConfig.returnUrl },
@@ -166,7 +157,7 @@ test("payment provider config preserves, replaces, and clears sensitive values",
 });
 
 test("payment provider config rejects unknown fields", () => {
-  assert.equal(appErrorCode(() => mergePaymentProviderConfig({
+  assert.equal(captureErrorCode(() => mergePaymentProviderConfig({
     provider: "EPAY",
     currentConfigJson: JSON.stringify(epayConfig),
     values: { ...epayConfig, unknown: "unexpected" },

@@ -1,6 +1,6 @@
 import { computed, nextTick, ref } from "vue";
 
-type TurnstileConfig = { enabled: boolean; siteKey: string | null };
+type TurnstileConfig = { enabled: boolean; siteKey: string | null; checkoutEnabled?: boolean };
 type TurnstileApi = {
   render: (element: HTMLElement, options: { sitekey: string; callback: (token: string) => void; "expired-callback": () => void }) => string;
   reset: (widgetId?: string) => void;
@@ -19,7 +19,7 @@ let scriptPromise: Promise<void> | null = null;
 
 function loadConfig() {
   if (!configPromise) {
-    configPromise = fetch("/api/security/turnstile")
+    configPromise = fetch("/api/security/turnstile", { cache: "no-store" })
       .then((response) => response.json() as Promise<TurnstileConfig>)
       .catch((cause: unknown) => {
         configPromise = null;
@@ -60,10 +60,13 @@ export function useTurnstile() {
   const token = ref("");
   const widgetId = ref<string | null>(null);
   const enabled = computed(() => Boolean(siteKey.value));
+  /** True when the administrator enabled Turnstile for checkout only. */
+  const checkoutEnabled = ref(false);
   let loadPromise: Promise<void> | null = null;
 
   async function render() {
     const config = await loadConfig();
+    checkoutEnabled.value = config.checkoutEnabled === true;
     if (!config.enabled || !config.siteKey) return;
     siteKey.value = config.siteKey;
     await loadScript();
@@ -93,5 +96,5 @@ export function useTurnstile() {
     return token.value ? { "x-captcha-response": token.value } : {};
   }
 
-  return { element, siteKey, token, enabled, load, reset, headers };
+  return { element, siteKey, token, enabled, checkoutEnabled, load, reset, headers };
 }

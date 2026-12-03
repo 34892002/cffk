@@ -4,6 +4,9 @@ import { requireAdmin } from "@/server/telefunc-context";
 import { appError } from "@/lib/app-error";
 import { slugify } from "@/lib/slugify";
 import { formatCentsAsYuan, parseAmountToCents } from "@/lib/payment-utils";
+import { normalizeCustomFieldConfig, parseCustomFieldConfig, serializeCustomFieldConfig } from "@/lib/custom-fields";
+import { normalizeProductPaymentProviderIds, parseProductPaymentProviderIds, serializeProductPaymentProviderIds } from "@/lib/product-payment-channels";
+import { orderCategoryHierarchy } from "@/lib/category-hierarchy";
 import { CATEGORY_TRANSLATION_FIELDS, PRODUCT_TRANSLATION_FIELDS, SKU_TRANSLATION_FIELDS, normalizeContentTranslations, readContentTranslations, serializeContentTranslations, type ContentTranslation, type ContentTranslationLocale, type ContentTranslations } from "@/lib/content-translations";
 import { card, category, order, productV2, productSku, supplierBinding } from "@/database/drizzle/schema";
 import { assertSupplierSkuPublishable } from "@/server/supplier/eligibility";
@@ -134,14 +137,16 @@ async function internalOnGetCatalogAdminData(input: ProductListQuery = {}) {
   if (input.status !== undefined && !productStatusSet.has(input.status)) appError("PRODUCT_STATUS_INVALID");
   if (input.categoryId !== undefined && (!Number.isInteger(input.categoryId) || input.categoryId <= 0)) appError("PRODUCT_CATEGORY_INVALID");
   const keyword = input.keyword?.trim().slice(0, 120) ?? "";
+  const categories = await db.select({ id: category.id, name: category.name, slug: category.slug, parentId: category.parentId, description: category.description, sort: category.sort, status: category.status, isFeatured: category.isFeatured, translationsJson: category.translationsJson }).from(category).orderBy(asc(category.sort), asc(category.id));
+  // Filtering by a top-level category also includes its subcategories.
+  const categoryScope = input.categoryId ? [input.categoryId, ...categories.filter((item) => item.parentId === input.categoryId).map((item) => item.id)] : null;
   const conditions = [
     keyword ? or(like(productV2.name, `%${keyword}%`), like(productV2.slug, `%${keyword}%`)) : undefined,
-    input.categoryId ? eq(productV2.categoryId, input.categoryId) : undefined,
+    categoryScope ? inArray(productV2.categoryId, categoryScope) : undefined,
     input.status ? eq(productV2.status, input.status) : undefined,
   ].filter(Boolean) as Array<ReturnType<typeof eq>>;
   const where = conditions.length ? and(...conditions) : undefined;
-  const [categories, items, totalRows] = await Promise.all([
-    db.select({ id: category.id, name: category.name, slug: category.slug, description: category.description, sort: category.sort, status: category.status, translationsJson: category.translationsJson }).from(category).orderBy(asc(category.sort), asc(category.id)),
+  const [items, totalRows] = await Promise.all([
     db.select({ id: productV2.id, categoryId: productV2.categoryId, name: productV2.name, slug: productV2.slug, status: productV2.status, sort: productV2.sort, categoryName: category.name }).from(productV2).leftJoin(category, eq(productV2.categoryId, category.id)).where(where).orderBy(asc(productV2.sort), asc(productV2.id)).limit(pageSize).offset((page - 1) * pageSize),
     db.select({ value: count() }).from(productV2).where(where),
   ]);
@@ -149,7 +154,7 @@ async function internalOnGetCatalogAdminData(input: ProductListQuery = {}) {
     const primarySkus = itemIds.length ? await db.select({ productId: productSku.productId, price: productSku.price, fulfillmentSource: productSku.fulfillmentSource, deliveryType: productSku.deliveryType }).from(productSku).where(inArray(productSku.productId, itemIds)).orderBy(asc(productSku.sort), asc(productSku.id)) : [];
     const primaryByProduct = new Map<number, typeof primarySkus[number]>();
     for (const sku of primarySkus) if (!primaryByProduct.has(sku.productId)) primaryByProduct.set(sku.productId, sku);
-    return { categories: categories.map(({ translationsJson, ...item }) => ({ ...item, translations: readContentTranslations(translationsJson, CATEGORY_TRANSLATION_FIELDS) })), items: items.map((item) => ({ ...item, price: formatCentsAsYuan(primaryByProduct.get(item.id)?.price ?? 0), fulfillmentSource: primaryByProduct.get(item.id)?.fulfillmentSource ?? "LOCAL", deliveryType: primaryByProduct.get(item.id)?.deliveryType ?? "CARD_AUTO", physicalStock: null, minBuy: 1, maxBuy: 1 })), total: totalRows[0]?.value ?? 0, page, pageSize };
+    return { categories: orderCategoryHierarchy(categories).map(({ translationsJson, ...item }) => ({ ...item, translations: readContentTranslations(translationsJson, CATEGORY_TRANSLATION_FIELDS) })), items: items.map((item) => ({ ...item, price: formatCentsAsYuan(primaryByProduct.get(item.id)?.price ?? 0), fulfillmentSource: primaryByProduct.get(item.id)?.fulfillmentSource ?? "LOCAL", deliveryType: primaryByProduct.get(item.id)?.deliveryType ?? "CARD_AUTO", physicalStock: null, minBuy: 1, maxBuy: 1 })), total: totalRows[0]?.value ?? 0, page, pageSize };
 }
 
 async function internalOnGetProductAdminDetail(input: { id: number }) {
@@ -162,21 +167,42 @@ async function internalOnGetProductAdminDetail(input: { id: number }) {
   const [inventory] = sku?.fulfillmentSource === "LOCAL" && sku.deliveryType === "CARD_AUTO"
     ? await db.select({ available: count() }).from(card).where(and(eq(card.productSkuId, sku.id), eq(card.status, "UNUSED")))
     : [];
-  const { translationsJson, ...product } = record;
+  const { translationsJson, customFieldsJson, paymentProviderIdsJson, ...product } = record;
   return {
-    product: { ...product, translations: readContentTranslations(translationsJson, PRODUCT_TRANSLATION_FIELDS) },
+    product: { ...product, translations: readContentTranslations(translationsJson, PRODUCT_TRANSLATION_FIELDS), customFields: parseCustomFieldConfig(customFieldsJson), paymentProviderIds: parseProductPaymentProviderIds(paymentProviderIdsJson) },
     skus: skus.map(({ translationsJson, ...item }) => ({ ...item, translations: readContentTranslations(translationsJson, SKU_TRANSLATION_FIELDS), price: formatCentsAsYuan(item.price) })),
     cardInventory: sku ? { available: inventory?.available ?? 0 } : null,
   };
 }
 
-async function internalOnSaveCategory(input: { id?: number; name: string; slug?: string; description?: string; sort: number; translations?: ContentTranslations }) {
+async function internalOnSaveCategory(input: { id?: number; name: string; slug?: string; parentId?: number | null; description?: string; sort: number; translations?: ContentTranslations }) {
   const { db } = getAdminDb();
   const now = new Date();
   const name = requiredText(input.name, "CATEGORY_NAME_REQUIRED", 120, "CATEGORY_NAME_TOO_LONG");
+
+  let parentId: number | null = null;
+  if (input.parentId === undefined && input.id !== undefined) {
+    // Clients from before the hierarchy feature omit the field; keep the current parent.
+    const [current] = await db.select({ parentId: category.parentId }).from(category).where(eq(category.id, input.id)).limit(1);
+    parentId = current?.parentId ?? null;
+  } else if (input.parentId !== undefined && input.parentId !== null) {
+    if (!Number.isInteger(input.parentId) || input.parentId < 1) appError("CATEGORY_PARENT_INVALID");
+    if (input.id === input.parentId) appError("CATEGORY_PARENT_INVALID");
+    const [parent] = await db.select({ parentId: category.parentId, slug: category.slug }).from(category).where(eq(category.id, input.parentId)).limit(1);
+    if (!parent || parent.parentId !== null || parent.slug === "default") appError("CATEGORY_PARENT_INVALID");
+    if (input.id !== undefined) {
+      const [child] = await db.select({ id: category.id }).from(category).where(eq(category.parentId, input.id)).limit(1);
+      if (child) appError("CATEGORY_HAS_CHILDREN");
+    }
+    parentId = input.parentId;
+  }
+
   const values = {
     name,
     slug: resolveSlug(input.slug, name, "SLUG_REQUIRED"),
+    parentId,
+    // A featured category must stay top-level; moving it under a parent clears the flag.
+    ...(parentId !== null && input.id !== undefined ? { isFeatured: false } : {}),
     description: optionalText(input.description, 2_000, "CATEGORY_DESCRIPTION_INVALID"),
     translationsJson: serializeContentTranslations(normalizeCategoryTranslations(input.translations), CATEGORY_TRANSLATION_FIELDS),
     sort: nonNegativeInteger(input.sort, "CATEGORY_SORT_INVALID"),
@@ -208,21 +234,46 @@ async function internalOnSetCategoryStatus(input: { id: number; status: "ACTIVE"
   if (!target) appError("CATEGORY_NOT_FOUND");
   if (target.slug === "default") appError("CATEGORY_DEFAULT_STATUS_CHANGE_FORBIDDEN");
   if (input.status === "DISABLED") {
+    const childRows = await db.select({ id: category.id }).from(category).where(eq(category.parentId, input.id));
+    const scopeIds = [input.id, ...childRows.map((row) => row.id)];
     const [activeProductCount] = await db
       .select({ value: count() })
       .from(productV2)
-      .where(and(eq(productV2.categoryId, input.id), eq(productV2.status, "ACTIVE")));
+      .where(and(inArray(productV2.categoryId, scopeIds), eq(productV2.status, "ACTIVE")));
     if ((activeProductCount?.value ?? 0) > 0) appError("CATEGORY_HAS_ACTIVE_PRODUCTS");
   }
   const result = await db
     .update(category)
-    .set({ status: input.status, updatedAt: new Date() })
+    .set({ status: input.status, ...(input.status === "DISABLED" ? { isFeatured: false } : {}), updatedAt: new Date() })
     .where(eq(category.id, input.id))
     .returning();
   const record = result[0];
   if (!record) appError("CATEGORY_NOT_FOUND");
 
   return record;
+}
+
+async function internalOnSetCategoryFeatured(input: { id: number; featured: boolean }) {
+  const { db } = getAdminDb();
+  if (!input || !Number.isInteger(input.id) || input.id < 1) appError("CATEGORY_NOT_FOUND");
+  const [target] = await db.select({ id: category.id, status: category.status, parentId: category.parentId }).from(category).where(eq(category.id, input.id)).limit(1);
+  if (!target) appError("CATEGORY_NOT_FOUND");
+  const featured = input.featured === true;
+  if (featured && target.parentId !== null) appError("CATEGORY_FEATURED_REQUIRES_TOP_LEVEL");
+  if (featured && target.status !== "ACTIVE") appError("CATEGORY_FEATURED_REQUIRES_ACTIVE");
+
+  const now = new Date();
+  if (featured) {
+    // Only one category may be featured; clear the previous one in the same batch.
+    await db.batch([
+      db.update(category).set({ isFeatured: false, updatedAt: now }).where(eq(category.isFeatured, true)),
+      db.update(category).set({ isFeatured: true, updatedAt: now }).where(eq(category.id, input.id)),
+    ]);
+  } else {
+    await db.update(category).set({ isFeatured: false, updatedAt: now }).where(eq(category.id, input.id));
+  }
+
+  return { id: input.id, isFeatured: featured };
 }
 
 type ProductSkuInput = {
@@ -249,6 +300,8 @@ async function internalOnSaveProduct(input: {
   description?: string;
   manualDeliveryHint?: string;
   purchaseNote?: string;
+  customFields?: unknown;
+  paymentProviderIds?: unknown;
   status: ProductStatus;
   sort: number;
   skus: ProductSkuInput[];
@@ -293,6 +346,8 @@ async function internalOnSaveProduct(input: {
   if (input.categoryId !== null && (!Number.isInteger(input.categoryId) || input.categoryId <= 0)) appError("PRODUCT_CATEGORY_INVALID");
   const categoryId = await resolveProductCategoryId(db, input.categoryId);
   const name = requiredText(input.name, "PRODUCT_NAME_REQUIRED", 120, "PRODUCT_NAME_TOO_LONG");
+  const customFields = normalizeCustomFieldConfig(input.customFields);
+  const paymentProviderIds = normalizeProductPaymentProviderIds(input.paymentProviderIds);
   const values = {
     categoryId,
     name,
@@ -302,6 +357,8 @@ async function internalOnSaveProduct(input: {
     description: requiredText(input.description, "PRODUCT_DESCRIPTION_REQUIRED", 100_000, "PRODUCT_DESCRIPTION_TOO_LONG"),
     manualDeliveryHint: optionalText(input.manualDeliveryHint, 2_000, "PRODUCT_MANUAL_DELIVERY_HINT_INVALID"),
     purchaseNote: optionalText(input.purchaseNote, 2_000, "PRODUCT_PURCHASE_NOTE_INVALID"),
+    customFieldsJson: serializeCustomFieldConfig(customFields),
+    paymentProviderIdsJson: serializeProductPaymentProviderIds(paymentProviderIds),
     translationsJson: serializeContentTranslations(normalizeProductTranslations(input.translations), PRODUCT_TRANSLATION_FIELDS),
     status: input.status,
     sort: nonNegativeInteger(input.sort, "PRODUCT_SORT_INVALID"),
@@ -405,6 +462,7 @@ export const onGetCatalogAdminData = telefuncAction(internalOnGetCatalogAdminDat
 export const onGetProductAdminDetail = telefuncAction(internalOnGetProductAdminDetail);
 export const onSaveCategory = telefuncAction(internalOnSaveCategory);
 export const onSetCategoryStatus = telefuncAction(internalOnSetCategoryStatus);
+export const onSetCategoryFeatured = telefuncAction(internalOnSetCategoryFeatured);
 export const onSaveProduct = telefuncAction(internalOnSaveProduct);
 export const onDeleteProduct = telefuncAction(internalOnDeleteProduct);
 
@@ -428,6 +486,7 @@ async function internalOnSaveSupplierProductPresentation(input: {
   purchaseNote?: string;
   status: ProductStatus;
   sort: number;
+  paymentProviderIds?: unknown;
   translations?: ContentTranslations;
   skus: SupplierPresentationSkuInput[];
 }) {
@@ -447,6 +506,7 @@ async function internalOnSaveSupplierProductPresentation(input: {
   if (new Set(normalizedSkus.map((sku) => sku.name)).size !== normalizedSkus.length) appError("PRODUCT_SKU_NAME_CONFLICT");
   const categoryId = await resolveProductCategoryId(db, input.categoryId);
   const name = requiredText(input.name, "PRODUCT_NAME_REQUIRED", 120, "PRODUCT_NAME_TOO_LONG");
+  const paymentProviderIds = normalizeProductPaymentProviderIds(input.paymentProviderIds);
   const now = new Date();
   const enabledBindingRows = await db.select({ productSkuId: supplierBinding.productSkuId }).from(supplierBinding).where(and(inArray(supplierBinding.productSkuId, currentSkus.map((sku) => sku.id)), eq(supplierBinding.enabled, true)));
   const boundSkuIds = new Set(enabledBindingRows.map((row) => row.productSkuId));
@@ -461,7 +521,7 @@ async function internalOnSaveSupplierProductPresentation(input: {
     const status = input.status === "ACTIVE" && boundSkuIds.has(sku.id) ? "ACTIVE" : sku.status;
     await db.update(productSku).set({ name: sku.name, price: sku.price, status, sort: sku.sort, translationsJson: sku.translationsJson, updatedAt: now }).where(and(eq(productSku.id, sku.id), eq(productSku.productId, input.id)));
   }
-  const [saved] = await db.update(productV2).set({ categoryId, name, slug: resolveSlug(input.slug, name), subtitle: optionalText(input.subtitle, 300, "PRODUCT_SUBTITLE_INVALID"), coverImage: resolveCoverImage(input.coverImage), description: requiredText(input.description, "PRODUCT_DESCRIPTION_REQUIRED", 100_000, "PRODUCT_DESCRIPTION_TOO_LONG"), purchaseNote: optionalText(input.purchaseNote, 2_000, "PRODUCT_PURCHASE_NOTE_INVALID"), translationsJson: serializeContentTranslations(normalizeProductTranslations(input.translations), PRODUCT_TRANSLATION_FIELDS), status: input.status, sort: nonNegativeInteger(input.sort, "PRODUCT_SORT_INVALID"), updatedAt: now }).where(eq(productV2.id, input.id)).returning();
+  const [saved] = await db.update(productV2).set({ categoryId, name, slug: resolveSlug(input.slug, name), subtitle: optionalText(input.subtitle, 300, "PRODUCT_SUBTITLE_INVALID"), coverImage: resolveCoverImage(input.coverImage), description: requiredText(input.description, "PRODUCT_DESCRIPTION_REQUIRED", 100_000, "PRODUCT_DESCRIPTION_TOO_LONG"), purchaseNote: optionalText(input.purchaseNote, 2_000, "PRODUCT_PURCHASE_NOTE_INVALID"), paymentProviderIdsJson: serializeProductPaymentProviderIds(paymentProviderIds), translationsJson: serializeContentTranslations(normalizeProductTranslations(input.translations), PRODUCT_TRANSLATION_FIELDS), status: input.status, sort: nonNegativeInteger(input.sort, "PRODUCT_SORT_INVALID"), updatedAt: now }).where(eq(productV2.id, input.id)).returning();
   if (!saved) appError("PRODUCT_NOT_FOUND");
   return saved;
 }

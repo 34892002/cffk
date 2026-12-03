@@ -1,8 +1,8 @@
-# Vike-CF 共用组件规范
+# CFFK 共用组件规范
 
 业务页面优先复用 `components/ui`、`components/admin` 和本页已有组件。基础 UI 组件由 shadcn-vue 风格封装提供；业务页面不得直接用原生 `input`、`select`、`textarea`、`button` 绕开统一样式。
 
-组件只负责展示与交互，不负责领域鉴权或直接发起业务 Telefunc。页面负责数据、请求与状态，服务端入口负责 `guest` / `user` / `root` 权限判断。完整权限与错误脱敏规则见 [框架设计规划.md](./框架设计规划.md)。
+组件只负责展示与交互，不负责领域鉴权，也不发起写操作 Telefunc；只读展示组件（如 `MediaPickerDialog`）可以直接读取列表数据。页面负责数据、请求与状态，服务端入口负责 `guest` / `user` / `root` 权限判断。完整权限与错误脱敏规则见 [开发规范](./dev.md)。
 
 ## 后台组件
 
@@ -27,7 +27,13 @@ import MediaPickerDialog from "@/components/admin/MediaPickerDialog.vue";
 
 ### `ProductRichTextEditor`
 
-商品详情页使用的富文本编辑器，支持正文、二三级标题、粗体、斜体、引用、列表、链接、分割线、媒体库图片、外部公开图片、文字颜色、文本高亮、撤销重做和 HTML 源码编辑。编辑器通过 `v-model` 输出 HTML；保存时服务端会再次清洗，不应将浏览器端输出视为可信内容。
+商品编辑器页专用的富文本编辑器，位于 `pages/@adminPath/catalog/products/ProductRichTextEditor.vue`。它只服务于商品编辑页，因此不提升到 `components`；其他页面需要富文本时应先把它提到共享目录再复用。
+
+```ts
+import ProductRichTextEditor from "./ProductRichTextEditor.vue";
+```
+
+支持正文、二三级标题、粗体、斜体、引用、列表、链接、分割线、媒体库图片、外部公开图片、文字颜色、文本高亮、撤销重做和 HTML 源码编辑。编辑器通过 `v-model` 输出 HTML；保存时服务端会再次清洗，不应将浏览器端输出视为可信内容。
 
 预设色块统一收在单一边框中；文字颜色和高亮均可切换为六位 HEX（`#RRGGBB`）或紧凑 RGBA（`r,g,b,a`）输入。服务端只保留 `color` 与 `background-color` 的这两种合法颜色格式，其他标签、属性、CSS、危险链接和不安全图片协议都会被移除。
 
@@ -79,6 +85,15 @@ const columns: AdminTableColumn<Row>[] = [
 | `row-key` | 行唯一键：字段名，或返回字符串/数字的函数 |
 | `show-actions` | 是否显示操作列，默认 `true`；没有行操作时必须传 `:show-actions="false"` |
 | `empty-text` | 空状态提示，默认 `暂无数据.` |
+| `selectable` | 是否显示首列复选框，默认 `false` |
+| `selected-keys` | 已选行的键集合，配合 `v-model:selected-keys` 使用 |
+| `row-selectable` | 可选函数，返回该行是否可勾选 |
+
+#### 事件
+
+| 事件 | 说明 |
+| --- | --- |
+| `update:selected-keys` | 勾选状态变化时返回新的键数组，仅在 `selectable` 时触发 |
 
 #### 插槽
 
@@ -195,6 +210,41 @@ import MailSettingsLayout from "@/components/admin/MailSettingsLayout.vue";
 ```
 
 组件已为当前三级页设置 `aria-current="page"`。邮件子页不得自行复制导航、标题或路径。
+
+### `PaymentSettingsLayout`
+
+导入：
+
+```ts
+import PaymentSettingsLayout from "@/components/admin/PaymentSettingsLayout.vue";
+```
+
+支付配置（`/system/payments`）与支付日志（`/system/payments/payment-logs`）共用的布局，从 `adminPages` 读取当前页标题和描述，并渲染“支付配置 / 支付日志”二级导航。内容通过默认插槽传入；支付子页不得自行复制导航、标题或路径。
+
+```vue
+<PaymentSettingsLayout>
+  <!-- 支付渠道配置或支付日志 -->
+</PaymentSettingsLayout>
+```
+
+### `JsonFormFields`
+
+导入：
+
+```ts
+import JsonFormFields from "@/components/admin/JsonFormFields.vue";
+```
+
+按 `JsonFormFieldDefinition[]` 渲染支付渠道或邮件 Provider 的动态配置字段，支持文本、密码、文本域、单选、多选和开关；已配置的密钥显示“已配置，留空保持不变”。
+
+| Prop | 说明 |
+| --- | --- |
+| `fields` | 字段定义：类型、标签、选项、必填和密钥标记 |
+| `values` | 当前值对象 |
+| `configured-secrets` | 已配置密钥的字段 key，用于占位提示 |
+| `errors` | 字段错误映射，可选 |
+
+事件：`update:values`。
 
 ## 跨页面组件
 

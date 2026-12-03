@@ -2,6 +2,9 @@ import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { card, category, productV2, productSku } from "@/database/drizzle/schema";
 import { CATEGORY_TRANSLATION_FIELDS, PRODUCT_TRANSLATION_FIELDS, SKU_TRANSLATION_FIELDS, readContentTranslations } from "@/lib/content-translations";
+import { customFieldsFingerprint, parseCustomFieldConfig, buildPublicCustomFields, type PublicCustomField } from "@/lib/custom-fields";
+import { orderCategoryHierarchy } from "@/lib/category-hierarchy";
+import { parseProductPaymentProviderIds } from "@/lib/product-payment-channels";
 import { displayCategoryName } from "@/lib/i18n/category-names";
 import { buildLocalizedOptionalText, buildLocalizedText, type LocalizedNullableText, type LocalizedText } from "@/lib/i18n/localized-text";
 import { convertFromBaseMinor, formatMinor, type CurrencyCode } from "@/lib/money";
@@ -25,7 +28,9 @@ export type PublicCatalog = {
     id: number;
     name: LocalizedText;
     slug: string;
+    parentId: number | null;
     description: LocalizedNullableText;
+    featured: boolean;
   }>;
   products: Array<{
     id: number;
@@ -52,6 +57,9 @@ export type PublicProductDetail = PublicCatalog["products"][number] & {
   description: LocalizedNullableText;
   purchaseNote: string | null;
   manualDeliveryHint: string | null;
+  customFields: PublicCustomField[];
+  customFieldsVersion: string;
+  paymentProviderIds: number[] | null;
   skus: PublicSku[];
 };
 
@@ -79,6 +87,8 @@ export async function getPublicProductDetail(database: D1Database, slug: string)
       coverImage: productV2.coverImage,
       description: productV2.description,
       purchaseNote: productV2.purchaseNote,
+      customFieldsJson: productV2.customFieldsJson,
+      paymentProviderIdsJson: productV2.paymentProviderIdsJson,
       manualDeliveryHint: productV2.manualDeliveryHint,
       translationsJson: productV2.translationsJson,
       categoryName: category.name,
@@ -112,6 +122,7 @@ export async function getPublicProductDetail(database: D1Database, slug: string)
   }));
   const primary = skus[0];
   if (!primary) return null;
+  const customFields = primary.deliveryType === "SUPPLIER" ? [] : parseCustomFieldConfig(item.customFieldsJson);
   const translations = readContentTranslations(item.translationsJson, PRODUCT_TRANSLATION_FIELDS);
   return {
     id: item.id,
@@ -123,6 +134,9 @@ export async function getPublicProductDetail(database: D1Database, slug: string)
     description: buildLocalizedOptionalText(item.description, translations, "description"),
     purchaseNote: item.purchaseNote,
     manualDeliveryHint: item.manualDeliveryHint,
+    customFields: buildPublicCustomFields(customFields),
+    customFieldsVersion: customFieldsFingerprint(customFields),
+    paymentProviderIds: parseProductPaymentProviderIds(item.paymentProviderIdsJson),
     categoryName: item.categoryName === null ? null : categoryNameMap({ slug: item.categorySlug, name: item.categoryName, translationsJson: item.categoryTranslationsJson }),
     price: primary.price,
     priceMinor: primary.priceMinor,
@@ -149,7 +163,9 @@ export async function getPublicCatalog(database: D1Database): Promise<PublicCata
         id: category.id,
         name: category.name,
         slug: category.slug,
+        parentId: category.parentId,
         description: category.description,
+        isFeatured: category.isFeatured,
         translationsJson: category.translationsJson,
       })
       .from(category)
@@ -172,13 +188,17 @@ export async function getPublicCatalog(database: D1Database): Promise<PublicCata
   ]);
 
   const categoryIds = [...new Set(products.flatMap((item) => (item.categoryId === null ? [] : [item.categoryId])))];
-  const categoryRows = categoryIds.length
-    ? await db
-        .select({ id: category.id, name: category.name, slug: category.slug, translationsJson: category.translationsJson })
-        .from(category)
-        .where(and(eq(category.status, "ACTIVE"), inArray(category.id, categoryIds)))
-    : [];
-  const categoryNameById = new Map(categoryRows.map((item) => [item.id, categoryNameMap(item)]));
+  const activeCategoryById = new Map(categories.map((item) => [item.id, item]));
+  // The default category is an admin fallback bucket, not a storefront filter:
+  // its products stay reachable through "All" without a dedicated chip or badge.
+  const categoryNameById = new Map(categories.filter((item) => item.slug !== "default").map((item) => [item.id, categoryNameMap(item)]));
+  // Categories are listed only when they contain products, plus the parent of
+  // every such category so the storefront can render the two-level chips.
+  const visibleCategoryIds = new Set(categoryIds);
+  for (const id of [...visibleCategoryIds]) {
+    const parentId = activeCategoryById.get(id)?.parentId ?? null;
+    if (parentId !== null && activeCategoryById.has(parentId)) visibleCategoryIds.add(parentId);
+  }
   const itemIds = products.map((item) => item.id);
   const skuRows = itemIds.length
     ? await db.select({ productId: productSku.productId, id: productSku.id, price: productSku.price, deliveryType: productSku.deliveryType, physicalStock: productSku.physicalStock, minBuy: productSku.minBuy, maxBuy: productSku.maxBuy })
@@ -196,12 +216,14 @@ export async function getPublicCatalog(database: D1Database): Promise<PublicCata
   const cardStockBySkuId = new Map(cardStockRows.map((item) => [item.productSkuId, item.availableStock]));
 
   return {
-    categories: categories.flatMap((item) => categoryNameById.has(item.id)
+    categories: orderCategoryHierarchy(categories).flatMap((item) => visibleCategoryIds.has(item.id) && item.slug !== "default"
       ? [{
           id: item.id,
           name: categoryNameById.get(item.id)!,
           slug: item.slug,
+          parentId: item.parentId ?? null,
           description: buildLocalizedOptionalText(item.description, readContentTranslations(item.translationsJson, CATEGORY_TRANSLATION_FIELDS), "description"),
+          featured: item.isFeatured === true,
         }]
       : []),
     products: products.flatMap((item) => {
