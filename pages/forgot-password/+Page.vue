@@ -19,7 +19,7 @@
           <div v-if="turnstileSiteKey" ref="turnstileElement" class="mt-5 min-h-16" />
         </CardContent>
         <CardFooter class="mt-6 flex-col gap-3">
-          <Button class="w-full" type="submit" :disabled="isSubmitting">{{ isSubmitting ? messages.auth.forgotPassword.sending : messages.auth.forgotPassword.sendResetLink }}</Button>
+          <Button class="w-full" type="submit" :disabled="isSubmitting || cooldown > 0">{{ isSubmitting ? messages.auth.forgotPassword.sending : cooldown > 0 ? t(messages.auth.forgotPassword.resendAfter, { seconds: cooldown }) : messages.auth.forgotPassword.sendResetLink }}</Button>
           <Button as="a" href="/login" class="w-full" variant="ghost">{{ messages.auth.forgotPassword.backToLogin }}</Button>
         </CardFooter>
       </form>
@@ -30,7 +30,7 @@
 <script lang="ts" setup>
 import { toTypedSchema } from "@vee-validate/zod";
 import { Field as VeeField, useForm } from "vee-validate";
-import { onMounted } from "vue";
+import { onBeforeUnmount, onMounted, ref } from "vue";
 import { toast } from "vue-sonner";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
@@ -43,7 +43,7 @@ import { classifyAuthError } from "@/lib/auth-error-messages";
 import { useStorefrontPreferences } from "@/lib/storefront-preferences";
 import { useTurnstile } from "@/lib/use-turnstile";
 
-const { messages } = useStorefrontPreferences();
+const { messages, t } = useStorefrontPreferences();
 
 const {
   element: turnstileElement,
@@ -61,7 +61,27 @@ const { handleSubmit, isSubmitting } = useForm({
   initialValues: { email: "" },
 });
 
+const cooldown = ref(0);
+let cooldownTimer: ReturnType<typeof setInterval> | undefined;
+
+function startCooldown() {
+  cooldown.value = 60;
+  if (cooldownTimer) clearInterval(cooldownTimer);
+  cooldownTimer = setInterval(() => {
+    cooldown.value -= 1;
+    if (cooldown.value <= 0 && cooldownTimer) {
+      clearInterval(cooldownTimer);
+      cooldownTimer = undefined;
+    }
+  }, 1000);
+}
+
+onBeforeUnmount(() => {
+  if (cooldownTimer) clearInterval(cooldownTimer);
+});
+
 const submit = handleSubmit(async ({ email }) => {
+  if (cooldown.value > 0) return;
   if (turnstileSiteKey.value && !turnstileToken.value) {
     toast.error(messages.value.auth.forgotPassword.captchaRequired);
     return;
@@ -79,6 +99,7 @@ const submit = handleSubmit(async ({ email }) => {
         return;
       }
       if (kind === "rateLimited") {
+        startCooldown();
         toast.error(messages.value.auth.forgotPassword.rateLimited);
         return;
       }
@@ -88,6 +109,7 @@ const submit = handleSubmit(async ({ email }) => {
   } finally {
     resetTurnstile();
   }
+  startCooldown();
   toast.success(messages.value.auth.forgotPassword.success);
 });
 

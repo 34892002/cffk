@@ -21,7 +21,7 @@
             <div v-if="turnstileSiteKey" ref="turnstileElement" class="min-h-16" />
           </CardContent>
           <CardFooter class="justify-end">
-            <Button type="submit" :disabled="savingProfile">{{ savingProfile ? "保存中..." : "保存资料" }}</Button>
+            <Button type="submit" :disabled="savingProfile || (emailChanged && emailCooldown > 0)">{{ savingProfile ? "保存中..." : emailChanged && emailCooldown > 0 ? `${emailCooldown} 秒后可重发验证邮件` : "保存资料" }}</Button>
           </CardFooter>
         </form>
       </Card>
@@ -65,7 +65,7 @@ import { authClient } from "@/lib/auth-client";
 import { classifyAuthError } from "@/lib/auth-error-messages";
 import { useTurnstile } from "@/lib/use-turnstile";
 import { toast } from "vue-sonner";
-import { onMounted, reactive, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { usePageContext } from "vike-vue/usePageContext";
 
 const pageContext = usePageContext();
@@ -73,6 +73,21 @@ const profile = reactive({ name: "", email: "" });
 const password = reactive({ current: "", next: "", confirm: "" });
 const savingProfile = ref(false);
 const savingPassword = ref(false);
+const emailCooldown = ref(0);
+let emailCooldownTimer: ReturnType<typeof setInterval> | undefined;
+const emailChanged = computed(() => profile.email.trim() !== (pageContext.user?.email?.trim() ?? ""));
+
+function startEmailCooldown() {
+  emailCooldown.value = 60;
+  if (emailCooldownTimer) clearInterval(emailCooldownTimer);
+  emailCooldownTimer = setInterval(() => {
+    emailCooldown.value -= 1;
+    if (emailCooldown.value <= 0 && emailCooldownTimer) {
+      clearInterval(emailCooldownTimer);
+      emailCooldownTimer = undefined;
+    }
+  }, 1000);
+}
 const {
   element: turnstileElement,
   siteKey: turnstileSiteKey,
@@ -93,14 +108,20 @@ watch(
 
 onMounted(() => { void loadTurnstile().catch(() => { toast.error("人机验证加载失败，请刷新页面后重试。"); }); });
 
+onBeforeUnmount(() => {
+  if (emailCooldownTimer) clearInterval(emailCooldownTimer);
+});
+
 async function saveProfile() {
   savingProfile.value = true;
   try {
     const name = profile.name.trim();
     const email = profile.email.trim();
-    const currentEmail = pageContext.user?.email?.trim() ?? "";
-    const emailChanged = email !== currentEmail;
-    if (emailChanged && turnstileSiteKey.value && !turnstileToken.value) {
+    if (emailChanged.value && emailCooldown.value > 0) {
+      toast.error(`请等待 ${emailCooldown.value} 秒后再修改邮箱。`);
+      return;
+    }
+    if (emailChanged.value && turnstileSiteKey.value && !turnstileToken.value) {
       toast.error("请先完成人机验证。");
       return;
     }
@@ -111,7 +132,7 @@ async function saveProfile() {
       return;
     }
 
-    if (emailChanged) {
+    if (emailChanged.value) {
       const emailResult = await authClient.changeEmail({
         newEmail: email,
         callbackURL: pageContext.urlPathname,
@@ -119,9 +140,20 @@ async function saveProfile() {
       });
       resetTurnstile();
       if (emailResult.error) {
-        toast.error(classifyAuthError(emailResult.error) === "captcha" ? "人机验证未通过，请刷新页面后重试。" : "邮箱保存失败，请检查邮箱地址。");
+        const kind = classifyAuthError(emailResult.error);
+        if (kind === "captcha") {
+          toast.error("人机验证未通过，请刷新页面后重试。");
+          return;
+        }
+        if (kind === "rateLimited") {
+          startEmailCooldown();
+          toast.error("操作过于频繁，请稍后再试。");
+          return;
+        }
+        toast.error("邮箱保存失败，请检查邮箱地址。");
         return;
       }
+      startEmailCooldown();
     }
 
     toast.success("账户资料已保存。");

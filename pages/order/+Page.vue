@@ -76,8 +76,8 @@
               </CardContent>
               <CardFooter class="gap-2 pt-5">
                 <Button v-if="recoveryChallengeId" type="button" variant="outline" :disabled="recoverySubmitting" @click="resetRecovery">{{ messages.guestOrders.recovery.changeEmail }}</Button>
-                <Button type="submit" class="flex-1" :disabled="recoverySubmitting">
-                  {{ recoverySubmitting ? messages.guestOrders.recovery.submitting : recoveryChallengeId ? messages.guestOrders.recovery.verify : messages.guestOrders.recovery.sendCode }}
+                <Button type="submit" class="flex-1" :disabled="recoverySubmitting || (!recoveryChallengeId && recoveryCooldown > 0)">
+                  {{ recoverySubmitting ? messages.guestOrders.recovery.submitting : recoveryChallengeId ? messages.guestOrders.recovery.verify : recoveryCooldown > 0 ? t(messages.guestOrders.recovery.resendAfter, { seconds: recoveryCooldown }) : messages.guestOrders.recovery.sendCode }}
                 </Button>
               </CardFooter>
             </VeeForm>
@@ -188,6 +188,7 @@ import { cacheQrPayment } from "@/lib/payment-utils";
 import CurrencyHint from "@/components/storefront/CurrencyHint.vue";
 import { useStorefrontPreferences } from "@/lib/storefront-preferences";
 import { useTurnstile } from "@/lib/use-turnstile";
+import { errorCode } from "@/lib/app-error";
 import { runTelefunc, userErrorMessage } from "@/lib/telefunc-client";
 import { onQueryOrder, onResumeOrderPayment, type PublicOrder } from "@/server/order/public.telefunc";
 import { onSendGuestOrderRecoveryCode, onVerifyGuestOrderRecoveryCode } from "@/server/order/recovery.telefunc";
@@ -222,6 +223,21 @@ const activeQuery = ref<{ orderNo: string; email?: string } | null>(null);
 const clearTarget = ref<string | null | undefined>(undefined);
 const recoveryChallengeId = ref("");
 const recoveryTruncated = ref(false);
+const recoveryCooldown = ref(0);
+let recoveryCooldownTimer: ReturnType<typeof setInterval> | undefined;
+
+function startRecoveryCooldown() {
+  recoveryCooldown.value = 60;
+  if (recoveryCooldownTimer) clearInterval(recoveryCooldownTimer);
+  recoveryCooldownTimer = setInterval(() => {
+    recoveryCooldown.value -= 1;
+    if (recoveryCooldown.value <= 0 && recoveryCooldownTimer) {
+      clearInterval(recoveryCooldownTimer);
+      recoveryCooldownTimer = undefined;
+    }
+  }, 1000);
+}
+
 const isFaceToFacePayment = computed(() => result.value?.paymentChannel === "face_to_face");
 
 const { handleSubmit, isSubmitting: querySubmitting, setFieldValue } = useForm({
@@ -277,6 +293,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   sidebarResizeObserver?.disconnect();
+  if (recoveryCooldownTimer) clearInterval(recoveryCooldownTimer);
 });
 
 
@@ -317,6 +334,7 @@ async function submitRecovery(values: Record<string, unknown>, actions: { resetF
   const email = String(values.recoveryEmail ?? "").trim().toLowerCase();
   recoveryTruncated.value = false;
   if (!recoveryChallengeId.value) {
+    if (recoveryCooldown.value > 0) return;
     if (turnstileSiteKey.value && !turnstileToken.value) {
       toast.error(messages.value.guestOrders.recovery.captchaRequired);
       return;
@@ -324,11 +342,13 @@ async function submitRecovery(values: Record<string, unknown>, actions: { resetF
     try {
       const response = await runTelefunc(() => onSendGuestOrderRecoveryCode({ email, turnstileToken: turnstileToken.value }), { notifyError: false });
       resetTurnstile();
+      startRecoveryCooldown();
       recoveryChallengeId.value = response.challengeId;
       actions.resetForm({ values: { recoveryEmail: email, recoveryCode: "" } });
       toast.success(messages.value.guestOrders.recovery.codeSent);
     } catch (cause) {
       resetTurnstile();
+      if (errorCode(cause) === "OTP_RATE_LIMITED") startRecoveryCooldown();
       toast.error(userErrorMessage(cause, messages.value.guestOrders.recovery.sendFailed));
     }
     return;
