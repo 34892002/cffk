@@ -230,6 +230,7 @@ export const enUSErrorMessages: Record<string, string> = {
   SUPPLIER_ACCOUNT_EDIT_REJECTED: "Supplier accounts cannot be edited. Disable it and add a new account to change the configuration.",
   SUPPLIER_ACCOUNT_DELETE_REJECTED: "The supplier account is still used by products or orders, so it can only be disabled.",
   SUPPLIER_ORDER_NOT_FOUND: "The supplier purchase order does not exist.",
+  SUPPLIER_ORDER_BUSY: "The supplier order is being processed. Try again later.",
   SUPPLIER_ORDER_ALREADY_FINISHED: "The supplier purchase order is already finished and cannot be processed again.",
   SUPPLIER_UPSTREAM_ORDER_MISSING: "The supplier upstream order number is missing, so reconciliation is not possible yet.",
   SUPPLIER_ACCOUNT_LOCKED: "The supplier account is locked and cannot be selected again.",

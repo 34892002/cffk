@@ -1,9 +1,9 @@
-import { and, count, desc, eq, like } from "drizzle-orm";
+import { and, count, desc, eq, isNull, like, lte, notInArray, or } from "drizzle-orm";
 import { telefuncAction } from "@/server/telefunc-action";
 import { requireAdmin } from "@/server/telefunc-context";
 import { appError } from "@/lib/app-error";
 import { supplierAccount, supplierBinding, supplierOrder, order } from "@/database/drizzle/schema";
-import { processSupplierOrder } from "./process";
+import { processSupplierOrder, releaseSupplierReservation } from "./process";
 import { supplierOrderActionSchema, supplierOrderListQuerySchema } from "./schema";
 
 export const onListSupplierOrders = telefuncAction(async (input: unknown = {}) => {
@@ -32,31 +32,75 @@ async function parseAction(input: unknown) {
 export const onRetrySupplierOrder = telefuncAction(async (input: unknown) => {
   const { id } = await parseAction(input);
   const { database, db, runtime } = requireAdmin();
-  const [task] = await db.select({ id: supplierOrder.id, state: supplierOrder.state }).from(supplierOrder).where(eq(supplierOrder.id, id)).limit(1);
+  const [task] = await db.select({ id: supplierOrder.id, state: supplierOrder.state, leaseUntil: supplierOrder.leaseUntil }).from(supplierOrder).where(eq(supplierOrder.id, id)).limit(1);
   if (!task) appError("SUPPLIER_ORDER_NOT_FOUND");
   if (["supplied", "refunded"].includes(task.state)) appError("SUPPLIER_ORDER_ALREADY_FINISHED");
-  await db.update(supplierOrder).set({ nextRetryAt: new Date(), updatedAt: new Date() }).where(eq(supplierOrder.id, task.id));
+  if (task.leaseUntil && task.leaseUntil.getTime() > Date.now()) appError("SUPPLIER_ORDER_BUSY");
+  const now = new Date();
+  const updated = await db.update(supplierOrder)
+    .set({ nextRetryAt: now, updatedAt: now })
+    .where(and(eq(supplierOrder.id, task.id), notInArray(supplierOrder.state, ["supplied", "refunded"]), or(isNull(supplierOrder.leaseUntil), lte(supplierOrder.leaseUntil, now))))
+    .returning({ id: supplierOrder.id });
+  if (!updated.length) {
+    const [current] = await db.select({ state: supplierOrder.state }).from(supplierOrder).where(eq(supplierOrder.id, task.id)).limit(1);
+    if (!current) appError("SUPPLIER_ORDER_NOT_FOUND");
+    if (["supplied", "refunded"].includes(current.state)) appError("SUPPLIER_ORDER_ALREADY_FINISHED");
+    appError("SUPPLIER_ORDER_BUSY");
+  }
   return processSupplierOrder(database, task.id, runtime);
 });
 
 export const onReconcileSupplierOrder = telefuncAction(async (input: unknown) => {
   const { id } = await parseAction(input);
   const { database, db, runtime } = requireAdmin();
-  const [task] = await db.select({ id: supplierOrder.id, upstreamOrderId: supplierOrder.upstreamOrderId, state: supplierOrder.state }).from(supplierOrder).where(eq(supplierOrder.id, id)).limit(1);
+  const [task] = await db.select({ id: supplierOrder.id, upstreamOrderId: supplierOrder.upstreamOrderId, state: supplierOrder.state, leaseUntil: supplierOrder.leaseUntil }).from(supplierOrder).where(eq(supplierOrder.id, id)).limit(1);
   if (!task) appError("SUPPLIER_ORDER_NOT_FOUND");
+  if (["supplied", "refunded"].includes(task.state)) appError("SUPPLIER_ORDER_ALREADY_FINISHED");
   if (!task.upstreamOrderId) appError("SUPPLIER_UPSTREAM_ORDER_MISSING");
-  await db.update(supplierOrder).set({ nextRetryAt: new Date(), state: "uncertain", updatedAt: new Date() }).where(eq(supplierOrder.id, task.id));
+  if (task.leaseUntil && task.leaseUntil.getTime() > Date.now()) appError("SUPPLIER_ORDER_BUSY");
+  const now = new Date();
+  const updated = await db.update(supplierOrder)
+    .set({ nextRetryAt: now, state: "uncertain", updatedAt: now })
+    .where(and(eq(supplierOrder.id, task.id), notInArray(supplierOrder.state, ["supplied", "refunded"]), or(isNull(supplierOrder.leaseUntil), lte(supplierOrder.leaseUntil, now))))
+    .returning({ id: supplierOrder.id });
+  if (!updated.length) {
+    const [current] = await db.select({ state: supplierOrder.state }).from(supplierOrder).where(eq(supplierOrder.id, task.id)).limit(1);
+    if (!current) appError("SUPPLIER_ORDER_NOT_FOUND");
+    if (["supplied", "refunded"].includes(current.state)) appError("SUPPLIER_ORDER_ALREADY_FINISHED");
+    appError("SUPPLIER_ORDER_BUSY");
+  }
   return processSupplierOrder(database, task.id, runtime);
 });
 
 export const onReselectSupplierOrderAccount = telefuncAction(async (input: unknown) => {
   const { id } = await parseAction(input);
-  const { db } = requireAdmin();
-  const [task] = await db.select({ id: supplierOrder.id, state: supplierOrder.state, upstreamOrderId: supplierOrder.upstreamOrderId }).from(supplierOrder).where(eq(supplierOrder.id, id)).limit(1);
+  const { database, db } = requireAdmin();
+  const [task] = await db.select({ id: supplierOrder.id, state: supplierOrder.state, upstreamOrderId: supplierOrder.upstreamOrderId, leaseUntil: supplierOrder.leaseUntil }).from(supplierOrder).where(eq(supplierOrder.id, id)).limit(1);
   if (!task) appError("SUPPLIER_ORDER_NOT_FOUND");
   if (task.upstreamOrderId) appError("SUPPLIER_ACCOUNT_LOCKED");
   if (task.state === "uncertain") appError("SUPPLIER_REQUEST_UNCERTAIN");
   if (["supplied", "refunded"].includes(task.state)) appError("SUPPLIER_ORDER_ALREADY_FINISHED");
-  await db.update(supplierOrder).set({ selectedAccountId: null, selectedCredentialsRevision: null, accountLockedAt: null, nextRetryAt: new Date(), state: "pending", updatedAt: new Date() }).where(eq(supplierOrder.id, task.id));
+  if (task.leaseUntil && task.leaseUntil.getTime() > Date.now()) appError("SUPPLIER_ORDER_BUSY");
+  await releaseSupplierReservation(database, task.id);
+  const now = new Date();
+  const updated = await db.update(supplierOrder)
+    .set({ selectedAccountId: null, selectedCredentialsRevision: null, providerRequestNo: null, quotedUnitCostMinor: null, totalCostMinor: null, nextRetryAt: now, state: "pending", updatedAt: now })
+    .where(and(
+      eq(supplierOrder.id, task.id),
+      isNull(supplierOrder.upstreamOrderId),
+      isNull(supplierOrder.reservedCostMinor),
+      isNull(supplierOrder.accountLockedAt),
+      notInArray(supplierOrder.state, ["supplied", "refunded", "uncertain"]),
+      or(isNull(supplierOrder.leaseUntil), lte(supplierOrder.leaseUntil, now)),
+    ))
+    .returning({ id: supplierOrder.id });
+  if (!updated.length) {
+    const [current] = await db.select({ state: supplierOrder.state, upstreamOrderId: supplierOrder.upstreamOrderId }).from(supplierOrder).where(eq(supplierOrder.id, task.id)).limit(1);
+    if (!current) appError("SUPPLIER_ORDER_NOT_FOUND");
+    if (current.upstreamOrderId) appError("SUPPLIER_ACCOUNT_LOCKED");
+    if (current.state === "uncertain") appError("SUPPLIER_REQUEST_UNCERTAIN");
+    if (["supplied", "refunded"].includes(current.state)) appError("SUPPLIER_ORDER_ALREADY_FINISHED");
+    appError("SUPPLIER_ORDER_BUSY");
+  }
   return { id: task.id, state: "pending" as const };
 });

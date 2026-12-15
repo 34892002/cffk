@@ -281,9 +281,10 @@ export async function confirmOrderPayment(database: D1Database, orderId: number)
         if (record.amount === 0) {
           const [currentTask] = await db.select({ upstreamOrderId: supplierOrder.upstreamOrderId }).from(supplierOrder).where(eq(supplierOrder.id, supplierTask.id)).limit(1);
           if (!currentTask?.upstreamOrderId) {
+            const now = Date.now();
             await database.batch([
-              database.prepare("DELETE FROM supplierOrder WHERE id = ? AND upstreamOrderId IS NULL").bind(supplierTask.id),
-              database.prepare("UPDATE `order` SET status = 'PENDING', paymentStatus = 'UNPAID', paidAt = NULL, updatedAt = ? WHERE id = ? AND amount = 0 AND paymentStatus = 'PAID'").bind(Date.now(), orderId),
+              database.prepare("DELETE FROM supplierOrder WHERE id = ? AND upstreamOrderId IS NULL AND (leaseUntil IS NULL OR leaseUntil <= ?)").bind(supplierTask.id, now),
+              database.prepare("UPDATE `order` SET status = 'PENDING', paymentStatus = 'UNPAID', paidAt = NULL, updatedAt = ? WHERE id = ? AND amount = 0 AND paymentStatus = 'PAID' AND (SELECT changes()) = 1").bind(now, orderId),
             ]);
           }
         }

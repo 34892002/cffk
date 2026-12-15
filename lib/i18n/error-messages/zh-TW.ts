@@ -230,6 +230,7 @@ export const zhTWErrorMessages: Record<string, string> = {
   SUPPLIER_ACCOUNT_EDIT_REJECTED: "供應商帳號不可編輯，如需更換設定請停用後新增帳號。",
   SUPPLIER_ACCOUNT_DELETE_REJECTED: "供應商帳號仍被商品或訂單使用，只能停用。",
   SUPPLIER_ORDER_NOT_FOUND: "供應商採購訂單不存在。",
+  SUPPLIER_ORDER_BUSY: "供應商訂單正在處理中，請稍後再試。",
   SUPPLIER_ORDER_ALREADY_FINISHED: "供應商採購訂單已完成，不能重複處理。",
   SUPPLIER_UPSTREAM_ORDER_MISSING: "供應商上游訂單號碼缺失，暫時無法對帳。",
   SUPPLIER_ACCOUNT_LOCKED: "供應商帳號已鎖定，不能重新選擇。",

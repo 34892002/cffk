@@ -1,6 +1,6 @@
 import { telefuncAction } from "@/server/telefunc-action";
-import { and, asc, count, desc, eq, gte, like, lt, ne } from "drizzle-orm";
-import { order, orderDelivery, paymentLog } from "@/database/drizzle/schema";
+import { and, asc, count, desc, eq, gte, isNull, like, lt, lte, ne, notInArray, or } from "drizzle-orm";
+import { order, orderDelivery, paymentLog, supplierOrder } from "@/database/drizzle/schema";
 import { appError } from "@/lib/app-error";
 import { formatCnyMinor, formatMinor, isCurrencyCode } from "@/lib/money";
 import { parseCustomFieldSnapshot } from "@/lib/custom-fields";
@@ -148,6 +148,17 @@ async function internalOnRetryAutomaticDelivery(input: { orderId: number }) {
   if (snapshot.fulfillmentSource === "SUPPLIER") {
     const supplierTask = await createSupplierOrder(database, input.orderId);
     if (!supplierTask?.id) appError("SUPPLIER_ORDER_CREATE_FAILED");
+    if (!["supplied", "refunded"].includes(supplierTask.state)) {
+      const now = new Date();
+      const updated = await db.update(supplierOrder)
+        .set({ nextRetryAt: now, updatedAt: now })
+        .where(and(eq(supplierOrder.id, supplierTask.id), notInArray(supplierOrder.state, ["supplied", "refunded"]), or(isNull(supplierOrder.leaseUntil), lte(supplierOrder.leaseUntil, now))))
+        .returning({ id: supplierOrder.id });
+      if (!updated.length) {
+        const [current] = await db.select({ state: supplierOrder.state }).from(supplierOrder).where(eq(supplierOrder.id, supplierTask.id)).limit(1);
+        if (current && !["supplied", "refunded"].includes(current.state)) appError("SUPPLIER_ORDER_BUSY");
+      }
+    }
     const result = await processSupplierOrder(database, supplierTask.id, runtime);
     if (result.status !== "supplied") appError("ORDER_DELIVERY_NOT_COMPLETED");
   } else {

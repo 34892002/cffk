@@ -230,6 +230,7 @@ export const zhCNErrorMessages: Record<string, string> = {
   SUPPLIER_ACCOUNT_EDIT_REJECTED: "供应商账号不可编辑，如需更换配置请停用后新增账号。",
   SUPPLIER_ACCOUNT_DELETE_REJECTED: "供应商账号仍被商品或订单使用，只能停用。",
   SUPPLIER_ORDER_NOT_FOUND: "供应商采购订单不存在。",
+  SUPPLIER_ORDER_BUSY: "供应商订单正在处理中，请稍后再试。",
   SUPPLIER_ORDER_ALREADY_FINISHED: "供应商采购订单已完成，不能重复处理。",
   SUPPLIER_UPSTREAM_ORDER_MISSING: "供应商上游订单号缺失，暂时无法对账。",
   SUPPLIER_ACCOUNT_LOCKED: "供应商账号已锁定，不能重新选择。",
