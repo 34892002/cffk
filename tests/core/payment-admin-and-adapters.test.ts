@@ -8,8 +8,11 @@ import { parseEpayConfig, parseHashpayConfig } from "../../lib/config-schemas";
 import { createProviderAdapter } from "../../server/payment/providers";
 import { normalizePaymentCallbackPayload } from "../../server/payment/callback-payload";
 import { paymentCallbackResponse } from "../../server/payment/callback-service";
+import { PaymentFlowService } from "../../server/payment/flow-service";
 import { getPaymentUrlDefaults, parseProviderConfig, resolvePaymentUrls } from "../../server/payment/registry";
 import { captureErrorCode } from "../helpers/assertions.ts";
+import { seedProduct, seedSiteSettings } from "../helpers/fixtures.ts";
+import { createTestDatabase } from "../helpers/sqlite-d1.ts";
 
 const testKeyPair = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const testPrivateKey = testKeyPair.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
@@ -351,6 +354,148 @@ test("Epay configuration defaults to legacy MD5 and requires the matching secret
   assert.throws(() => parseEpayConfig(JSON.stringify({ ...epayRsaConfig, merchantPrivateKey: "" })), /merchantPrivateKey/);
   assert.throws(() => parseEpayConfig(JSON.stringify({ ...epayRsaConfig, platformPublicKey: "" })), /platformPublicKey/);
   assert.throws(() => parseEpayConfig(JSON.stringify({ ...epayConfig, signType: "SHA1" })), /signType/);
+});
+
+test("Epay V2 supports PKCS#1 PEM, bare Base64 keys, BOM/zero-width chars, and literal newlines", async () => {
+  const originalFetch = globalThis.fetch;
+  const pkcs1PrivatePem = testKeyPair.privateKey.export({ type: "pkcs1", format: "pem" }).toString();
+  const pkcs1PublicPem = testKeyPair.publicKey.export({ type: "pkcs1", format: "pem" }).toString();
+  const dirtyPrivatePem = `\uFEFF${pkcs1PrivatePem.replace(/\r?\n/g, "\\n")}\u200B`;
+  const dirtyPublicPem = `\u200B${pkcs1PublicPem.replace(/\r?\n/g, "\\n")}\uFEFF`;
+  let capturedRequest: Request | undefined;
+  globalThis.fetch = async (input, init) => {
+    capturedRequest = new Request(input, init);
+    return epayJsonResponse({ code: 0, trade_no: "TRADE-PKCS1", pay_type: "jump", pay_info: "https://cashier.example/pay/pkcs1", timestamp: "1721206072" });
+  };
+  try {
+    const pemAdapter = createProviderAdapter("EPAY", { ...epayRsaConfig, merchantPrivateKey: dirtyPrivatePem, platformPublicKey: dirtyPublicPem });
+    const pemPayment = await pemAdapter.create({ orderNo: "ORD-EP-PKCS1", amount: 500, subject: "Order", notifyUrl: epayRsaConfig.notifyUrl, returnUrl: epayRsaConfig.returnUrl, clientIp: "203.0.113.10" });
+    assert.deepEqual(pemPayment, { mode: "redirect", url: "https://cashier.example/pay/pkcs1", paymentOrderNo: "TRADE-PKCS1" });
+    const body = new URLSearchParams(await capturedRequest!.text());
+    const unsigned = Object.fromEntries([...body].filter(([key]) => key !== "sign"));
+    assert.equal(body.get("sign"), epaySign(unsigned));
+
+    const bareAdapter = createProviderAdapter("EPAY", { ...epayRsaConfig, merchantPrivateKey: rawPemBody(pkcs1PrivatePem), platformPublicKey: rawPemBody(pkcs1PublicPem) });
+    const barePayment = await bareAdapter.create({ orderNo: "ORD-EP-BARE", amount: 500, subject: "Order", notifyUrl: epayRsaConfig.notifyUrl, returnUrl: epayRsaConfig.returnUrl, clientIp: "203.0.113.10" });
+    assert.equal(barePayment.paymentOrderNo, "TRADE-PKCS1");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("Epay V2 verifies PHP responses that omit code=0 from signature and handle booleans", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    if (url.endsWith("/api/pay/create")) {
+      const signedFields = { trade_no: "TRADE-PHP", pay_type: "jump", pay_info: "https://cashier.example/pay/php", timestamp: "1721206072", ok: 1 };
+      return new Response(JSON.stringify({ code: 0, ...signedFields, ok: true, sign_type: "RSA", sign: epaySign(signedFields) }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    const querySigned = { trade_no: "TRADE-PHP", out_trade_no: "ORD-EP-PHP", status: 1, money: "12.34", timestamp: "1721206072" };
+    return new Response(JSON.stringify({ code: 0, ...querySigned, sign_type: "RSA", sign: epaySign(querySigned) }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const adapter = createProviderAdapter("EPAY", epayRsaConfig);
+    const created = await adapter.create({ orderNo: "ORD-EP-PHP", amount: 1234, subject: "Order", notifyUrl: epayRsaConfig.notifyUrl, returnUrl: epayRsaConfig.returnUrl, clientIp: "203.0.113.10" });
+    assert.equal(created.paymentOrderNo, "TRADE-PHP");
+
+    const queried = await adapter.query!({ orderNo: "ORD-EP-PHP", paymentOrderNo: "TRADE-PHP", amount: 1234 });
+    assert.deepEqual(queried, { provider: "EPAY", verified: true, orderNo: "ORD-EP-PHP", paymentOrderNo: "TRADE-PHP", amount: 1234, status: "PAID", message: "EPAY_QUERY" });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("Epay V2 verify tolerates GET callbacks where plus became space", async () => {
+  const adapter = createProviderAdapter("EPAY", epayRsaConfig);
+  let baseFields: Record<string, string> = {};
+  let validSign = "";
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    baseFields = {
+      pid: "1000",
+      trade_no: `TRADE-${attempt}`,
+      out_trade_no: `ORD-EP-GET-${attempt}`,
+      type: "alipay",
+      name: "Order",
+      money: "12.34",
+      trade_status: "TRADE_SUCCESS",
+      timestamp: "1721206072",
+    };
+    validSign = epaySign(baseFields);
+    if (validSign.includes("+")) break;
+  }
+  assert.ok(validSign.includes("+"));
+  const verified = await adapter.verify({
+    payload: {
+      ...baseFields,
+      sign_type: "RSA",
+      sign: validSign.replace(/\+/g, " "),
+    },
+  });
+  assert.equal(verified.verified, true);
+  assert.equal(verified.status, "PAID");
+  assert.equal(verified.orderNo, baseFields.out_trade_no);
+});
+
+test("Epay V2 create preserves error codes while attaching sanitized gateway details", async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => new Response(JSON.stringify({ code: -3, msg: "商户签名错误 https://internal.example/secret abcdefghijklmnopqrstuvwxyz0123456" }), { status: 200 });
+    const adapter = createProviderAdapter("EPAY", epayRsaConfig);
+    let caught: (Error & { detail?: string }) | undefined;
+    try {
+      await adapter.create({ orderNo: "ORD-ERR-1", amount: 100, subject: "Order", notifyUrl: epayRsaConfig.notifyUrl, returnUrl: epayRsaConfig.returnUrl, clientIp: "203.0.113.10" });
+    } catch (error) {
+      caught = error as Error & { detail?: string };
+    }
+    assert.equal(caught?.message, "EPAY_CREATE_SIGNATURE_REJECTED");
+    assert.equal(caught?.detail, "商户签名错误 [url] [token]");
+
+    globalThis.fetch = async () => new Response(JSON.stringify({ code: 0, trade_no: "TRADE-NOSIGN", pay_type: "jump", pay_info: "https://cashier.example/pay/nosign" }), { status: 200 });
+    let missingSignError: (Error & { detail?: string }) | undefined;
+    try {
+      await adapter.create({ orderNo: "ORD-ERR-2", amount: 100, subject: "Order", notifyUrl: epayRsaConfig.notifyUrl, returnUrl: epayRsaConfig.returnUrl, clientIp: "203.0.113.10" });
+    } catch (error) {
+      missingSignError = error as Error & { detail?: string };
+    }
+    assert.equal(missingSignError?.message, "EPAY_RESPONSE_SIGNATURE_INVALID");
+    assert.equal(missingSignError?.detail, "missing_sign");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("PaymentFlowService records sanitized Epay gateway detail in CREATE_FAILED logs", async () => {
+  const originalFetch = globalThis.fetch;
+  const context = createTestDatabase();
+  globalThis.fetch = async () => new Response(JSON.stringify({ code: -3, msg: "签名验证失败 https://leak.example/debug secret_token_1234567890123456789012" }), { status: 200 });
+  try {
+    const now = Date.now();
+    seedSiteSettings(context.sqlite, { siteUrl: "https://shop.example" });
+    context.sqlite.query("INSERT INTO paymentProvider (provider, instanceKey, name, displayName, isEnabled, sort, configJson, createdAt, updatedAt) VALUES ('EPAY', 'epay_rsa', 'Epay RSA', 'Epay RSA', 1, 10, ?, ?, ?)").run(JSON.stringify(epayRsaConfig), now, now);
+    const providerRow = context.sqlite.query("SELECT id FROM paymentProvider WHERE instanceKey = 'epay_rsa'").get() as { id: number };
+    const { productId, skuId } = seedProduct(context.sqlite, { name: "Epay Test", slug: "epay-test", paymentProviderIdsJson: JSON.stringify([providerRow.id]), sku: { price: 1000, fixedDeliveryContent: "CODE-1" } });
+
+    await assert.rejects(() => new PaymentFlowService(context.database).create({
+      productId,
+      productSkuId: skuId,
+      quantity: 1,
+      paymentProviderId: providerRow.id,
+      paymentChannel: "alipay",
+      contactType: "EMAIL",
+      contactValue: "buyer@example.com",
+    }, null, "zh-CN", "203.0.113.10"), /PAYMENT_CREATE_FAILED/);
+
+    const log = context.sqlite.query("SELECT message, rawPayload FROM paymentLog WHERE eventType = 'CREATE_FAILED' ORDER BY id DESC LIMIT 1").get() as { message: string; rawPayload: string };
+    assert.equal(log.message, "EPAY_CREATE_SIGNATURE_REJECTED: 签名验证失败 [url] [token]");
+    assert.deepEqual(JSON.parse(log.rawPayload), {
+      error: "EPAY_CREATE_SIGNATURE_REJECTED",
+      detail: "签名验证失败 [url] [token]",
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+    context.close();
+  }
 });
 
 test("Epay adapter creates a signed redirect URL", async () => {

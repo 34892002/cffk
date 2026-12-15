@@ -32,13 +32,25 @@ function canonical(values: Values) {
     .join("&");
 }
 
-function scalarValues(value: Record<string, unknown>) {
+function scalarValues(value: Record<string, unknown>, options: { omitZero?: boolean } = {}) {
   const values: Values = {};
   for (const [key, item] of Object.entries(value)) {
-    if (typeof item === "string") values[key] = item;
-    else if (typeof item === "number" && Number.isFinite(item)) values[key] = String(item);
+    if (typeof item === "string") {
+      if (options.omitZero && item === "0") continue;
+      values[key] = item;
+    } else if (typeof item === "number" && Number.isFinite(item)) {
+      if (options.omitZero && item === 0) continue;
+      values[key] = String(item);
+    } else if (typeof item === "boolean" && item) {
+      // PHP string conversion turns true into "1" and false into "".
+      values[key] = "1";
+    }
   }
   return values;
+}
+
+function hasZeroScalar(value: Record<string, unknown>) {
+  return Object.entries(value).some(([key, item]) => key !== "sign" && key !== "sign_type" && (item === 0 || item === "0"));
 }
 
 function timingSafeStringEqual(left: string, right: string) {
@@ -68,34 +80,124 @@ function base64(value: ArrayBuffer) {
   return btoa(String.fromCharCode(...new Uint8Array(value)));
 }
 
-function keyBytes(value: string) {
-  const normalized = value.replace(/\\n/g, "\n").trim();
-  if (/-----BEGIN RSA PRIVATE KEY-----|-----BEGIN RSA PUBLIC KEY-----/.test(normalized)) throw new Error("EPAY_KEY_PKCS1_UNSUPPORTED");
+type ParsedKeyKind = "pkcs8" | "pkcs1-private" | "spki" | "pkcs1-public" | "raw";
+
+function derLength(length: number) {
+  if (length < 0x80) return Uint8Array.from([length]);
+  if (length < 0x100) return Uint8Array.from([0x81, length]);
+  if (length < 0x10000) return Uint8Array.from([0x82, length >> 8, length & 0xff]);
+  return Uint8Array.from([0x83, length >> 16, (length >> 8) & 0xff, length & 0xff]);
+}
+
+function concatBytes(...parts: Uint8Array[]) {
+  const total = parts.reduce((sum, part) => sum + part.length, 0);
+  const output = new Uint8Array(total);
+  let offset = 0;
+  for (const part of parts) {
+    output.set(part, offset);
+    offset += part.length;
+  }
+  return output;
+}
+
+function derTlv(tag: number, ...parts: Uint8Array[]) {
+  const payload = concatBytes(...parts);
+  return concatBytes(Uint8Array.from([tag]), derLength(payload.length), payload);
+}
+
+// RSA encryption OID 1.2.840.113549.1.1.1 + NULL parameters.
+const RSA_ALGORITHM_IDENTIFIER = Uint8Array.from([0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00]);
+
+function wrapPkcs1PrivateKey(pkcs1Der: Uint8Array) {
+  return derTlv(0x30, Uint8Array.from([0x02, 0x01, 0x00]), RSA_ALGORITHM_IDENTIFIER, derTlv(0x04, pkcs1Der));
+}
+
+function wrapPkcs1PublicKey(pkcs1Der: Uint8Array) {
+  return derTlv(0x30, RSA_ALGORITHM_IDENTIFIER, derTlv(0x03, Uint8Array.from([0x00]), pkcs1Der));
+}
+
+function parseKey(value: string): { kind: ParsedKeyKind; bytes: Uint8Array } {
+  const normalized = value.replace(/[\uFEFF\u200B-\u200D\u2060]/g, "").replace(/\\n/g, "\n").trim();
+  if (/-----BEGIN ENCRYPTED PRIVATE KEY-----|Proc-Type:\s*4,ENCRYPTED/i.test(normalized)) {
+    throw new Error("EPAY_KEY_ENCRYPTED");
+  }
+  let kind: ParsedKeyKind = "raw";
+  if (/-----BEGIN RSA PRIVATE KEY-----/.test(normalized)) kind = "pkcs1-private";
+  else if (/-----BEGIN PRIVATE KEY-----/.test(normalized)) kind = "pkcs8";
+  else if (/-----BEGIN RSA PUBLIC KEY-----/.test(normalized)) kind = "pkcs1-public";
+  else if (/-----BEGIN PUBLIC KEY-----/.test(normalized)) kind = "spki";
   const body = normalized.replace(/-----BEGIN [^-]+-----/g, "").replace(/-----END [^-]+-----/g, "").replace(/\s+/g, "");
   if (!body || !/^[A-Za-z0-9+/]+={0,2}$/.test(body)) throw new Error("EPAY_KEY_INVALID");
-  return base64Bytes(body);
+  return { kind, bytes: base64Bytes(body) };
 }
 
 const rsa = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" } as const;
 
-async function rsaSign(text: string, privateKey: string) {
-  let key: CryptoKey;
+async function importPrivateKey(privateKey: string) {
+  const parsed = parseKey(privateKey);
   try {
-    key = await crypto.subtle.importKey("pkcs8", keyBytes(privateKey), rsa, false, ["sign"]);
+    if (parsed.kind === "pkcs1-private") {
+      return await crypto.subtle.importKey("pkcs8", wrapPkcs1PrivateKey(parsed.bytes), rsa, false, ["sign"]);
+    }
+    try {
+      return await crypto.subtle.importKey("pkcs8", parsed.bytes, rsa, false, ["sign"]);
+    } catch {
+      if (parsed.kind !== "raw") throw new Error("EPAY_PRIVATE_KEY_INVALID");
+      // Bare Base64 keys without PEM headers may still be unencrypted PKCS#1 DER.
+      return await crypto.subtle.importKey("pkcs8", wrapPkcs1PrivateKey(parsed.bytes), rsa, false, ["sign"]);
+    }
   } catch {
     throw new Error("EPAY_PRIVATE_KEY_INVALID");
   }
+}
+
+async function importVerifyKey(publicKey: string) {
+  const parsed = parseKey(publicKey);
+  if (parsed.kind === "pkcs1-public") {
+    return await crypto.subtle.importKey("spki", wrapPkcs1PublicKey(parsed.bytes), rsa, false, ["verify"]);
+  }
+  try {
+    return await crypto.subtle.importKey("spki", parsed.bytes, rsa, false, ["verify"]);
+  } catch {
+    if (parsed.kind !== "raw") throw new Error("EPAY_KEY_INVALID");
+    return await crypto.subtle.importKey("spki", wrapPkcs1PublicKey(parsed.bytes), rsa, false, ["verify"]);
+  }
+}
+
+async function rsaSign(text: string, privateKey: string) {
+  const key = await importPrivateKey(privateKey);
   return base64(await crypto.subtle.sign(rsa, key, encoder.encode(text)));
+}
+
+async function verifyWithSignature(key: CryptoKey, signature: string, data: Uint8Array) {
+  try {
+    return await crypto.subtle.verify(rsa, key, base64Bytes(signature), data);
+  } catch {
+    return false;
+  }
 }
 
 async function rsaVerify(text: string, signature: string, publicKey: string) {
   if (!signature) return false;
   try {
-    const key = await crypto.subtle.importKey("spki", keyBytes(publicKey), rsa, false, ["verify"]);
-    return await crypto.subtle.verify(rsa, key, base64Bytes(signature), encoder.encode(text));
+    const key = await importVerifyKey(publicKey);
+    const data = encoder.encode(text);
+    if (await verifyWithSignature(key, signature, data)) return true;
+    // Query-string callbacks sometimes turn unencoded "+" characters into spaces.
+    if (signature.includes(" ")) return await verifyWithSignature(key, signature.replace(/ /g, "+"), data);
+    return false;
   } catch {
     return false;
   }
+}
+
+async function verifyResponseSignature(body: Record<string, unknown>, publicKey: string) {
+  const signature = typeof body.sign === "string" ? body.sign : "";
+  if (!signature) return false;
+  if (await rsaVerify(canonical(scalarValues(body)), signature, publicKey)) return true;
+  // PHP 7.x Epay V2 servers often omit 0/"0" (e.g. code=0) via `$v != ''` when signing.
+  if (hasZeroScalar(body) && await rsaVerify(canonical(scalarValues(body, { omitZero: true })), signature, publicKey)) return true;
+  return false;
 }
 
 async function readObject(response: Response) {
@@ -116,6 +218,19 @@ function codeDetail(code: unknown) {
   if (typeof code === "number" && Number.isInteger(code)) return String(code);
   if (typeof code === "string" && /^-?\d{1,6}$/.test(code)) return code;
   return "UNKNOWN";
+}
+
+function sanitizeDetail(detail: unknown) {
+  if (typeof detail !== "string") return undefined;
+  const cleaned = detail.replace(/https?:\/\/[^\s]+/gi, "[url]").replace(/[A-Za-z0-9+/=_-]{32,}/g, "[token]").replace(/\s+/g, " ").trim().slice(0, 120);
+  return cleaned || undefined;
+}
+
+function epayError(code: string, detail?: unknown) {
+  const error = new Error(code) as Error & { detail?: string };
+  const cleaned = sanitizeDetail(detail);
+  if (cleaned) error.detail = cleaned;
+  return error;
 }
 
 function createFailure(prefix: string, code: unknown) {
@@ -169,9 +284,10 @@ async function createRsa(config: EpayConfig, input: { orderNo: string; amount: n
   const body = await readObject(response);
   if (!response.ok) throw new Error(`EPAY_CREATE_HTTP_${response.status}`);
   if (!body) throw new Error("EPAY_CREATE_INVALID_RESPONSE");
-  if (!isSuccessCode(body.code)) throw new Error(createFailure("EPAY_CREATE", body.code));
-  if (!await rsaVerify(canonical(scalarValues(body)), typeof body.sign === "string" ? body.sign : "", config.platformPublicKey)) throw new Error("EPAY_RESPONSE_SIGNATURE_INVALID");
-  if (body.pay_type !== "jump" || typeof body.pay_info !== "string" || !body.pay_info) throw new Error("EPAY_CREATE_FAILED");
+  if (!isSuccessCode(body.code)) throw epayError(createFailure("EPAY_CREATE", body.code), body.msg);
+  if (typeof body.sign !== "string" || !body.sign) throw epayError("EPAY_RESPONSE_SIGNATURE_INVALID", "missing_sign");
+  if (!await verifyResponseSignature(body, config.platformPublicKey)) throw new Error("EPAY_RESPONSE_SIGNATURE_INVALID");
+  if (body.pay_type !== "jump" || typeof body.pay_info !== "string" || !body.pay_info) throw epayError("EPAY_CREATE_FAILED", `pay_type=${String(body.pay_type ?? "")}`);
   let url: URL;
   try { url = new URL(body.pay_info); } catch { throw new Error("EPAY_CREATE_FAILED"); }
   if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("EPAY_CREATE_FAILED");
@@ -220,7 +336,7 @@ async function queryOrder(config: EpayConfig, input: { orderNo: string; paymentO
     });
     const body = await readObject(response);
     if (!response.ok || !body) return queryFailure(input.orderNo, input.paymentOrderNo, "EPAY_QUERY_FAILED");
-    if (!await rsaVerify(canonical(scalarValues(body)), typeof body.sign === "string" ? body.sign : "", config.platformPublicKey)) return queryFailure(input.orderNo, input.paymentOrderNo, "EPAY_QUERY_FAILED");
+    if (!await verifyResponseSignature(body, config.platformPublicKey)) return queryFailure(input.orderNo, input.paymentOrderNo, "EPAY_QUERY_FAILED");
     if (!isSuccessCode(body.code) || body.out_trade_no !== input.orderNo) return queryFailure(input.orderNo, input.paymentOrderNo, "EPAY_QUERY_FAILED");
     const tradeNo = typeof body.trade_no === "string" && body.trade_no ? body.trade_no : input.paymentOrderNo;
     return {

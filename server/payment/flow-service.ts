@@ -31,6 +31,23 @@ function safePaymentCreateError(cause: unknown) {
   return name ? `PAYMENT_RUNTIME_${name}${detail ? `:${detail}` : ""}` : "PAYMENT_CREATE_FAILED";
 }
 
+function safePaymentErrorDetail(cause: unknown) {
+  if (!(cause instanceof Error)) return undefined;
+  const raw = "detail" in cause && typeof cause.detail === "string" ? cause.detail : undefined;
+  if (!raw) return undefined;
+  const cleaned = raw.replace(/https?:\/\/[^\s]+/gi, "[url]").replace(/[A-Za-z0-9+/=_-]{32,}/g, "[token]").replace(/\s+/g, " ").trim().slice(0, 120);
+  return cleaned || undefined;
+}
+
+function safePaymentErrorLog(cause: unknown) {
+  const error = safePaymentCreateError(cause);
+  const detail = safePaymentErrorDetail(cause);
+  return {
+    message: detail ? `${error}: ${detail}` : error,
+    payload: detail ? { error, detail } : { error },
+  };
+}
+
 function paymentSubject(locale: StorefrontLocale | undefined, orderNo: string) {
   if (locale === "en-US") return `Order ${orderNo}`;
   if (locale === "zh-TW") return `訂單 ${orderNo}`;
@@ -103,7 +120,8 @@ export class PaymentFlowService {
     } catch (cause) {
       reportUnexpectedServerError("payment-create", cause, { orderId: created.id, orderNo: created.orderNo, provider: provider.provider });
       await repository.failAttempt(attemptId).catch(() => undefined);
-      await logs.writeBestEffort({ orderId: created.id, provider: provider.provider, orderNo: created.orderNo, eventType: "CREATE_FAILED", verifyStatus: "FAILED", message: safePaymentCreateError(cause), payload: { error: safePaymentCreateError(cause) } });
+      const failureLog = safePaymentErrorLog(cause);
+      await logs.writeBestEffort({ orderId: created.id, provider: provider.provider, orderNo: created.orderNo, eventType: "CREATE_FAILED", verifyStatus: "FAILED", ...failureLog });
       await closePendingOrder(this.database, created.id, { eventType: "CLOSE_ON_FAILURE", message: "支付请求创建失败，订单已关闭并释放库存" }).catch((closeCause) => reportUnexpectedServerError("payment-close-failed-order", closeCause, { orderId: created.id, orderNo: created.orderNo }));
       appError("PAYMENT_CREATE_FAILED");
     }
@@ -151,7 +169,8 @@ export class PaymentFlowService {
     } catch (cause) {
       reportUnexpectedServerError("payment-resume", cause, { orderId: record.id, orderNo: record.orderNo, provider: provider.provider });
       await repository.failAttempt(attemptId).catch(() => undefined);
-      await new PaymentLogService(this.database).writeBestEffort({ orderId: record.id, provider: provider.provider, orderNo: record.orderNo, eventType: "RESUME_FAILED", verifyStatus: "FAILED", message: safePaymentCreateError(cause), payload: { error: safePaymentCreateError(cause) } });
+      const failureLog = safePaymentErrorLog(cause);
+      await new PaymentLogService(this.database).writeBestEffort({ orderId: record.id, provider: provider.provider, orderNo: record.orderNo, eventType: "RESUME_FAILED", verifyStatus: "FAILED", ...failureLog });
       appError("PAYMENT_CREATE_FAILED");
     }
   }
