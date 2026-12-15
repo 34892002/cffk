@@ -60,7 +60,7 @@ export class DujiaoNextAdapter implements SupplierAdapter {
 	) {}
 
 	async testConnection() {
-		const body = await this.request("POST", "/api/v1/upstream/ping");
+		const body = await this.requestWithRetry("POST", "/api/v1/upstream/ping");
 		const parsed = z
 			.object({
 				ok: z.literal(true),
@@ -104,14 +104,14 @@ export class DujiaoNextAdapter implements SupplierAdapter {
 	}
 
 	async getSku(productId: string, skuId: string) {
-		const body = await this.request(
+		const body = await this.requestWithRetry(
 			"GET",
 			`/api/v1/upstream/products/${encodeURIComponent(productId)}`,
 		);
 		const parsed = z
 			.object({ ok: z.boolean(), product: productSchema })
 			.parse(body);
-		const sku = this.product(parsed.product, await this.categories()).skus.find(
+		const sku = this.product(parsed.product, new Map()).skus.find(
 			(item) => item.id === skuId,
 		);
 		if (!sku) throw notFound();
@@ -125,13 +125,24 @@ export class DujiaoNextAdapter implements SupplierAdapter {
 		callbackUrl: string;
 		traceId: string;
 	}): Promise<SupplierPurchaseResult> {
-		const body = await this.request("POST", "/api/v1/upstream/orders", {
-			sku_id: Number(input.skuId),
-			quantity: input.quantity,
-			downstream_order_no: input.requestNo,
-			trace_id: input.traceId,
-			callback_url: input.callbackUrl,
-		});
+		let body: unknown;
+		for (let attempt = 0; attempt < 3; attempt += 1) {
+			try {
+				body = await this.request("POST", "/api/v1/upstream/orders", {
+					sku_id: Number(input.skuId),
+					quantity: input.quantity,
+					downstream_order_no: input.requestNo,
+					trace_id: input.traceId,
+					callback_url: input.callbackUrl,
+				});
+				break;
+			} catch (error) {
+				// Retry order creation ONLY on explicit HTTP 429 rate-limit rejections;
+				// timeouts/5xx may have already created an upstream order.
+				if (!(error instanceof SupplierDomainError) || error.code !== "supplier_rate_limited" || attempt === 2) throw error;
+				await new Promise((resolve) => setTimeout(resolve, 300 * 2 ** attempt));
+			}
+		}
 		const parsed = z
 			.object({
 				ok: z.boolean(),
@@ -164,7 +175,7 @@ export class DujiaoNextAdapter implements SupplierAdapter {
 				errorCode: "supplier_order_id_missing",
 			};
 		}
-		const body = await this.request(
+		const body = await this.requestWithRetry(
 			"GET",
 			`/api/v1/upstream/orders/${encodeURIComponent(input.upstreamOrderId)}`,
 		);
@@ -188,8 +199,10 @@ export class DujiaoNextAdapter implements SupplierAdapter {
 					.optional(),
 			})
 			.parse(body);
-		if (parsed.fulfillment?.status === "delivered") {
-			const cards = parsed.fulfillment.payload
+		const normalizedFulfillmentStatus = parsed.fulfillment?.status.trim().toLowerCase();
+		const normalizedStatus = parsed.status.trim().toLowerCase();
+		if (normalizedFulfillmentStatus === "delivered") {
+			const cards = parsed.fulfillment!.payload
 				.split(/\r?\n/)
 				.map((value) => value.trim())
 				.filter(Boolean);
@@ -207,10 +220,10 @@ export class DujiaoNextAdapter implements SupplierAdapter {
 						errorCode: "supplier_delivery_empty",
 					};
 		}
-		if (["cancelled", "failed", "refunded"].includes(parsed.status)) {
+		if (["cancelled", "canceled", "failed", "refunded"].includes(normalizedStatus)) {
 			return {
 				status: "definitively_failed",
-				errorCode: `supplier_order_${parsed.status}`,
+				errorCode: `supplier_order_${normalizedStatus === "canceled" ? "cancelled" : normalizedStatus}`,
 			};
 		}
 		return { status: "processing", upstreamOrderId: String(parsed.order_id) };
@@ -264,7 +277,7 @@ export class DujiaoNextAdapter implements SupplierAdapter {
 	}
 
 	private categories() {
-		this.categoriesPromise ??= this.request(
+		this.categoriesPromise ??= this.requestWithRetry(
 			"GET",
 			"/api/v1/upstream/categories",
 		).then((body) => {
@@ -282,6 +295,9 @@ export class DujiaoNextAdapter implements SupplierAdapter {
 					localized(category.name),
 				]),
 			);
+		}).catch((error) => {
+			this.categoriesPromise = undefined;
+			throw error;
 		});
 		return this.categoriesPromise;
 	}
@@ -294,7 +310,7 @@ export class DujiaoNextAdapter implements SupplierAdapter {
 			} catch (error) {
 				lastError = error;
 				if (!(error instanceof SupplierDomainError) || !isRetryable(error) || attempt === 2) throw error;
-				await new Promise((resolve) => setTimeout(resolve, 1_000 * 2 ** attempt));
+				await new Promise((resolve) => setTimeout(resolve, 300 * 2 ** attempt));
 			}
 		}
 		throw lastError;

@@ -240,11 +240,11 @@ export async function confirmOrderPayment(database: D1Database, orderId: number)
   if (record.status === "CLOSED" && record.paymentStatus === "UNPAID") return { outcome: "PAYMENT_EXCEPTION" };
   if (!canConfirmPayment(record.status, record.paymentStatus)) return { outcome: "NOT_PAYABLE" };
 
-  // Do not mark a supplier order paid until the same live quote used for
-  // purchase confirms that the upstream SKU is currently orderable.
-  if (record.fulfillmentSource === "SUPPLIER") {
-    if (record.productSkuId === null) return { outcome: "DELIVERY_FAILED", deliveryError: "SUPPLIER_SKU_MISSING" };
-    await assertSupplierSkuOrderable(database, record.productSkuId, record.quantity);
+  // Mark paid orders PAID before upstream fulfillment so an upstream API blip
+  // never leaves a confirmed payment stuck as UNPAID; zero-value orders still
+  // fail fast on missing SKUs or roll back if creation/submission fails.
+  if (record.fulfillmentSource === "SUPPLIER" && record.amount === 0 && record.productSkuId === null) {
+    return { outcome: "DELIVERY_FAILED", deliveryError: "SUPPLIER_SKU_MISSING" };
   }
 
   const now = Date.now();
@@ -272,24 +272,28 @@ export async function confirmOrderPayment(database: D1Database, orderId: number)
 
   if (record.fulfillmentSource === "SUPPLIER") {
     const supplierTask = await createSupplierOrder(database, orderId);
-    if (supplierTask?.id) {
-      const supplierResult = await processSupplierOrder(database, supplierTask.id);
-      if (supplierResult.status === "failed") {
-        // A zero-value supplier order has no payment to protect. If purchase
-        // failed before an upstream order was created, undo the local payment
-        // state instead of reporting a successful order with no upstream order.
-        if (record.amount === 0) {
-          const [currentTask] = await db.select({ upstreamOrderId: supplierOrder.upstreamOrderId }).from(supplierOrder).where(eq(supplierOrder.id, supplierTask.id)).limit(1);
-          if (!currentTask?.upstreamOrderId) {
-            const now = Date.now();
-            await database.batch([
-              database.prepare("DELETE FROM supplierOrder WHERE id = ? AND upstreamOrderId IS NULL AND (leaseUntil IS NULL OR leaseUntil <= ?)").bind(supplierTask.id, now),
-              database.prepare("UPDATE `order` SET status = 'PENDING', paymentStatus = 'UNPAID', paidAt = NULL, updatedAt = ? WHERE id = ? AND amount = 0 AND paymentStatus = 'PAID' AND (SELECT changes()) = 1").bind(now, orderId),
-            ]);
-          }
-        }
-        return { outcome: "DELIVERY_FAILED", deliveryError: supplierResult.errorCode };
+    if (!supplierTask?.id) {
+      if (record.amount === 0) {
+        await database.prepare("UPDATE `order` SET status = 'PENDING', paymentStatus = 'UNPAID', paidAt = NULL, updatedAt = ? WHERE id = ? AND amount = 0 AND paymentStatus = 'PAID'").bind(Date.now(), orderId).run();
       }
+      return { outcome: "DELIVERY_FAILED", deliveryError: "SUPPLIER_ORDER_CREATE_FAILED" };
+    }
+    const supplierResult = await processSupplierOrder(database, supplierTask.id);
+    if (supplierResult.status === "failed") {
+      // A zero-value supplier order has no payment to protect. If purchase
+      // failed before an upstream order was created, undo the local payment
+      // state instead of reporting a successful order with no upstream order.
+      if (record.amount === 0) {
+        const [currentTask] = await db.select({ upstreamOrderId: supplierOrder.upstreamOrderId }).from(supplierOrder).where(eq(supplierOrder.id, supplierTask.id)).limit(1);
+        if (!currentTask?.upstreamOrderId) {
+          const rollbackAt = Date.now();
+          await database.batch([
+            database.prepare("DELETE FROM supplierOrder WHERE id = ? AND upstreamOrderId IS NULL AND (leaseUntil IS NULL OR leaseUntil <= ?)").bind(supplierTask.id, rollbackAt),
+            database.prepare("UPDATE `order` SET status = 'PENDING', paymentStatus = 'UNPAID', paidAt = NULL, updatedAt = ? WHERE id = ? AND amount = 0 AND paymentStatus = 'PAID' AND (SELECT changes()) = 1").bind(rollbackAt, orderId),
+          ]);
+        }
+      }
+      return { outcome: "DELIVERY_FAILED", deliveryError: supplierResult.errorCode };
     }
   }
   const delivery = await deliverPaidOrder(database, orderId);

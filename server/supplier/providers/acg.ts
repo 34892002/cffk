@@ -92,8 +92,9 @@ export class AcgAdapter implements SupplierAdapter {
     const context = input.purchaseContext ?? {};
     const widget = context.widget ?? {};
     const skuFields = context.sku ? Object.fromEntries(Object.entries(context.sku).map(([key, value]) => [`sku[${key}]`, value])) : {};
-    const data = z.object({ tradeNo: z.string().optional(), trade_no: z.string().optional(), amount: z.union([z.string(), z.number()]).optional(), secret: z.string().nullable().optional(), stock: z.union([z.string(), z.number()]).optional() }).parse(await this.request("/shared/commodity/trade", { shared_code: context.code ?? input.skuId, num: String(input.quantity), request_no: input.requestNo, contact: input.callbackUrl || "cffk", device: "0", ...(context.race ? { race: context.race } : {}), ...(context.cardId ? { card_id: String(context.cardId) } : {}), ...skuFields, ...widget }));
-    const upstreamOrderId = data.tradeNo ?? data.trade_no;
+    const data = z.object({ tradeNo: z.union([z.string(), z.number()]).optional(), trade_no: z.union([z.string(), z.number()]).optional(), amount: z.union([z.string(), z.number()]).optional(), secret: z.string().nullable().optional(), stock: z.union([z.string(), z.number()]).optional() }).parse(await this.request("/shared/commodity/trade", { shared_code: context.code ?? input.skuId, num: String(input.quantity), request_no: input.requestNo, contact: input.callbackUrl || "cffk", device: "0", ...(context.race ? { race: context.race } : {}), ...(context.cardId ? { card_id: String(context.cardId) } : {}), ...skuFields, ...widget }));
+    const rawOrderId = data.tradeNo ?? data.trade_no;
+    const upstreamOrderId = rawOrderId !== undefined && String(rawOrderId).trim() !== "" ? String(rawOrderId).trim() : undefined;
     if (!upstreamOrderId) throw new SupplierDomainError("supplier_order_id_missing", 502, "ACG did not return a trade number");
     const cards = parseCards(data.secret ?? "", input.purchaseContext?.deliveryWay);
     return cards.length ? { status: "supplied", upstreamOrderId, cards } : { status: "processing", upstreamOrderId };

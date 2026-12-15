@@ -413,3 +413,122 @@ describe("supplier signature guards", () => {
     expect(() => signDujiaoNextRequest({ method: "GET", path: "/items?x=1", timestamp: "1", rawBody: "", apiSecret: "secret" })).toThrow();
   });
 });
+
+test("Dujiao Next getSku skips categories and retries transient 503", async () => {
+  const paths: string[] = [];
+  let productCalls = 0;
+  const adapter = new DujiaoNextAdapter({
+    baseUrl: "https://dujiao.example",
+    apiKey: "api-key",
+    apiSecret: "api-secret",
+    currency: "CNY",
+    currencyDecimals: 2,
+    fetcher: async (input, init) => {
+      const path = new URL(new Request(input, init).url).pathname;
+      paths.push(path);
+      if (path.endsWith("/categories")) throw new Error("should not fetch categories");
+      productCalls += 1;
+      if (productCalls === 1) return jsonResponse({ error: "unavailable" }, 503);
+      return jsonResponse({
+        ok: true,
+        product: {
+          id: 10,
+          slug: null,
+          title: { "zh-CN": "商品" },
+          description: null,
+          images: null,
+          tags: null,
+          category_id: 1,
+          is_active: true,
+          skus: [{ id: 7, sku_code: "SKU-7", spec_values: null, price_amount: "3.50", member_price: null, stock_quantity: 9, is_active: true }],
+        },
+      });
+    },
+  });
+
+  await expect(adapter.getSku("10", "7")).resolves.toMatchObject({ id: "7", costMinor: "350", stockQuantity: 9, active: true });
+  expect(paths).toEqual(["/api/v1/upstream/products/10", "/api/v1/upstream/products/10"]);
+});
+
+test("Dujiao Next submitOrder retries 429 rate-limit only and never retries 502", async () => {
+  let rateLimitedAttempts = 0;
+  const retryingAdapter = new DujiaoNextAdapter({
+    baseUrl: "https://dujiao.example",
+    apiKey: "api-key",
+    apiSecret: "api-secret",
+    currency: "CNY",
+    currencyDecimals: 2,
+    fetcher: async () => {
+      rateLimitedAttempts += 1;
+      if (rateLimitedAttempts === 1) return jsonResponse({ status_code: "429", msg: "rate limited" }, 429);
+      return jsonResponse({ ok: true, order_id: 91, status: "paid", currency: "CNY" });
+    },
+  });
+  await expect(retryingAdapter.submitOrder({ skuId: "7", quantity: 1, requestNo: "req-429", callbackUrl: "", traceId: "trace-429" })).resolves.toEqual({ status: "processing", upstreamOrderId: "91" });
+  expect(rateLimitedAttempts).toBe(2);
+
+  let badGatewayAttempts = 0;
+  const nonRetryingAdapter = new DujiaoNextAdapter({
+    baseUrl: "https://dujiao.example",
+    apiKey: "api-key",
+    apiSecret: "api-secret",
+    currency: "CNY",
+    currencyDecimals: 2,
+    fetcher: async () => {
+      badGatewayAttempts += 1;
+      return jsonResponse({ msg: "bad gateway" }, 502);
+    },
+  });
+  await expect(nonRetryingAdapter.submitOrder({ skuId: "7", quantity: 1, requestNo: "req-502", callbackUrl: "", traceId: "trace-502" })).rejects.toThrow();
+  expect(badGatewayAttempts).toBe(1);
+});
+
+test("Dujiao Next reconcileOrder handles mixed-case statuses", async () => {
+  const responses = [
+    jsonResponse({ ok: true, order_id: 101, status: "Completed", fulfillment: { type: "auto", status: "Delivered", payload: "card-1" } }),
+    jsonResponse({ ok: true, order_id: 102, status: "CANCELED" }),
+    jsonResponse({ ok: true, order_id: 103, status: "FAILED" }),
+  ];
+  const adapter = new DujiaoNextAdapter({
+    baseUrl: "https://dujiao.example",
+    apiKey: "api-key",
+    apiSecret: "api-secret",
+    currency: "CNY",
+    currencyDecimals: 2,
+    fetcher: async () => responses.shift()!,
+  });
+
+  await expect(adapter.reconcileOrder({ upstreamOrderId: "101" })).resolves.toEqual({ status: "supplied", upstreamOrderId: "101", cards: ["card-1"] });
+  await expect(adapter.reconcileOrder({ upstreamOrderId: "102" })).resolves.toEqual({ status: "definitively_failed", errorCode: "supplier_order_cancelled" });
+  await expect(adapter.reconcileOrder({ upstreamOrderId: "103" })).resolves.toEqual({ status: "definitively_failed", errorCode: "supplier_order_failed" });
+});
+
+test("ACG and ACG v3.1.1 accept numeric trade numbers on submitOrder", async () => {
+  const acg = new AcgAdapter({
+    baseUrl: "https://acg.example",
+    apiId: "api-id",
+    appKey: "app-key",
+    currency: "CNY",
+    currencyDecimals: 2,
+    fetcher: async () => jsonResponse({ code: 200, data: { tradeNo: 123456789, secret: "CARD-NUM" } }),
+  });
+  await expect(acg.submitOrder({ skuId: "SKU-1", quantity: 1, requestNo: "req-acg", callbackUrl: "", traceId: "trace-acg" })).resolves.toEqual({
+    status: "supplied",
+    upstreamOrderId: "123456789",
+    cards: ["CARD-NUM"],
+  });
+
+  const legacy = new AcgV311Adapter({
+    baseUrl: "https://acg-legacy.example",
+    apiId: "legacy-id",
+    appKey: "legacy-key",
+    currency: "CNY",
+    currencyDecimals: 2,
+    fetcher: async () => jsonResponse({ code: 200, data: { trade_no: 987654321, secret: "CARD-LEGACY-NUM" } }),
+  });
+  await expect(legacy.submitOrder({ skuId: "SKU-2", quantity: 1, requestNo: "req-legacy", callbackUrl: "", traceId: "trace-legacy" })).resolves.toEqual({
+    status: "supplied",
+    upstreamOrderId: "987654321",
+    cards: ["CARD-LEGACY-NUM"],
+  });
+});

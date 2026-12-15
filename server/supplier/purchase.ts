@@ -1,7 +1,8 @@
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { order, productSku, supplierAccount, supplierBinding, supplierOrder } from "@/database/drizzle/schema";
 import { appError } from "@/lib/app-error";
+import { normalizeLegacyProtocolVersion } from "./schema";
 
 export async function createSupplierOrder(database: D1Database, orderId: number) {
   const db = createDrizzleDb(database);
@@ -31,9 +32,21 @@ export async function createSupplierOrder(database: D1Database, orderId: number)
     referenceCostMinor: supplierBinding.referenceCostMinor,
     maxCostMinor: supplierBinding.maxCostMinor,
     purchaseContextJson: supplierBinding.purchaseContextJson,
-    currency: supplierAccount.currency,
-  }).from(supplierBinding).innerJoin(productSku, eq(productSku.id, supplierBinding.productSkuId)).innerJoin(supplierAccount, and(eq(supplierAccount.provider, supplierBinding.provider), eq(supplierAccount.normalizedApiOrigin, supplierBinding.normalizedApiOrigin), eq(supplierAccount.protocolVersion, supplierBinding.protocolVersion), eq(supplierAccount.enabled, true))).where(and(eq(supplierBinding.productSkuId, record.productSkuId), eq(supplierBinding.enabled, true))).limit(1);
+  }).from(supplierBinding).innerJoin(productSku, eq(productSku.id, supplierBinding.productSkuId)).where(and(eq(supplierBinding.productSkuId, record.productSkuId), eq(supplierBinding.enabled, true))).limit(1);
   if (!binding) return null;
+
+  const targetProtocol = normalizeLegacyProtocolVersion(binding.provider, binding.protocolVersion);
+  const matchingAccounts = await db.select({
+    enabled: supplierAccount.enabled,
+    currency: supplierAccount.currency,
+    protocolVersion: supplierAccount.protocolVersion,
+  }).from(supplierAccount).where(and(
+    eq(supplierAccount.provider, binding.provider),
+    eq(supplierAccount.normalizedApiOrigin, binding.normalizedApiOrigin),
+  )).orderBy(asc(supplierAccount.id));
+  const preferredAccount = matchingAccounts.find((account) => account.enabled && normalizeLegacyProtocolVersion(binding.provider, account.protocolVersion) === targetProtocol)
+    ?? matchingAccounts.find((account) => normalizeLegacyProtocolVersion(binding.provider, account.protocolVersion) === targetProtocol);
+  const currency = preferredAccount?.currency ?? "CNY";
 
   const now = new Date();
   const [created] = await db.insert(supplierOrder).values({
@@ -43,8 +56,8 @@ export async function createSupplierOrder(database: D1Database, orderId: number)
     quantity: record.quantity,
     quotedUnitCostMinor: binding.referenceCostMinor,
     totalCostMinor: (BigInt(binding.referenceCostMinor) * BigInt(record.quantity)).toString(),
-    currency: binding.currency,
-    bindingSnapshotJson: JSON.stringify({ provider: binding.provider, normalizedApiOrigin: binding.normalizedApiOrigin, protocolVersion: binding.protocolVersion, upstreamProductId: binding.upstreamProductId, upstreamSkuId: binding.upstreamSkuId, upstreamProductName: binding.upstreamProductName, upstreamSkuName: binding.upstreamSkuName, purchaseContextJson: binding.purchaseContextJson, referenceCostMinor: binding.referenceCostMinor, maxCostMinor: binding.maxCostMinor }),
+    currency,
+    bindingSnapshotJson: JSON.stringify({ provider: binding.provider, normalizedApiOrigin: binding.normalizedApiOrigin, protocolVersion: targetProtocol, upstreamProductId: binding.upstreamProductId, upstreamSkuId: binding.upstreamSkuId, upstreamProductName: binding.upstreamProductName, upstreamSkuName: binding.upstreamSkuName, purchaseContextJson: binding.purchaseContextJson, referenceCostMinor: binding.referenceCostMinor, maxCostMinor: binding.maxCostMinor }),
     state: "pending",
     createdAt: now,
     updatedAt: now,

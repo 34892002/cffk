@@ -81,7 +81,7 @@ export class AcgV311Adapter implements SupplierAdapter {
 
   async submitOrder(input: { skuId: string; quantity: number; requestNo: string; callbackUrl: string; traceId: string; purchaseContext?: SupplierPurchaseContext }): Promise<SupplierPurchaseResult> {
     const context = input.purchaseContext ?? {};
-    const data = z.object({ tradeNo: z.string().optional(), trade_no: z.string().optional(), secret: z.string().nullable().optional() }).parse(await this.request("/shared/commodity/trade", {
+    const data = z.object({ tradeNo: z.union([z.string(), z.number()]).optional(), trade_no: z.union([z.string(), z.number()]).optional(), secret: z.string().nullable().optional() }).parse(await this.request("/shared/commodity/trade", {
       shared_code: context.code ?? input.skuId,
       num: String(input.quantity),
       request_no: input.requestNo,
@@ -89,7 +89,8 @@ export class AcgV311Adapter implements SupplierAdapter {
       device: "0",
       ...(context.race ? { race: context.race } : {}),
     }));
-    const upstreamOrderId = data.tradeNo ?? data.trade_no;
+    const rawOrderId = data.tradeNo ?? data.trade_no;
+    const upstreamOrderId = rawOrderId !== undefined && String(rawOrderId).trim() !== "" ? String(rawOrderId).trim() : undefined;
     if (!upstreamOrderId) throw new SupplierDomainError("supplier_order_id_missing", 502, "ACG did not return a trade number");
     const cards = parseCards(data.secret ?? "", context.deliveryWay);
     return cards.length ? { status: "supplied", upstreamOrderId, cards } : { status: "processing", upstreamOrderId };

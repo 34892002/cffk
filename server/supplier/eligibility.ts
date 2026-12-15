@@ -3,9 +3,22 @@ import { supplierAccount, supplierBinding } from "@/database/drizzle/schema";
 import { appError } from "@/lib/app-error";
 import { isSupplierAccountFailure } from "./error";
 import { createSupplierAdapter } from "./providers/factory";
-import { supplierPurchaseContextSchema } from "./schema";
+import { normalizeLegacyProtocolVersion, supplierPurchaseContextSchema } from "./schema";
 import type { SupplierDb } from "./import";
 import { createDrizzleDb } from "@/database/drizzle";
+
+async function findMatchingSupplierAccounts(db: SupplierDb, binding: typeof supplierBinding.$inferSelect, excludeCoolingDown: boolean) {
+  const now = new Date();
+  const targetProtocol = normalizeLegacyProtocolVersion(binding.provider, binding.protocolVersion);
+  const conditions = [
+    eq(supplierAccount.provider, binding.provider),
+    eq(supplierAccount.normalizedApiOrigin, binding.normalizedApiOrigin),
+    eq(supplierAccount.enabled, true),
+  ];
+  if (excludeCoolingDown) conditions.push(or(isNull(supplierAccount.cooldownUntil), lte(supplierAccount.cooldownUntil, now))!);
+  const candidates = await db.select().from(supplierAccount).where(and(...conditions));
+  return candidates.filter((account) => normalizeLegacyProtocolVersion(account.provider, account.protocolVersion) === targetProtocol);
+}
 
 function supplierErrorDetails(cause: unknown) {
   if (cause instanceof Error) {
@@ -23,13 +36,7 @@ async function refreshSupplierSkuForPublication(db: SupplierDb, productSkuId: nu
   }
 
   const now = new Date();
-  const accounts = await db.select().from(supplierAccount).where(and(
-    eq(supplierAccount.provider, binding.provider),
-    eq(supplierAccount.normalizedApiOrigin, binding.normalizedApiOrigin),
-    eq(supplierAccount.protocolVersion, binding.protocolVersion),
-    eq(supplierAccount.enabled, true),
-    or(isNull(supplierAccount.cooldownUntil), lte(supplierAccount.cooldownUntil, now)),
-  ));
+  const accounts = await findMatchingSupplierAccounts(db, binding, true);
   if (!accounts.length) {
     console.error("[supplier][publication] no available accounts", {
       productSkuId,
@@ -45,7 +52,7 @@ async function refreshSupplierSkuForPublication(db: SupplierDb, productSkuId: nu
   let remoteSku: Awaited<ReturnType<ReturnType<typeof createSupplierAdapter>["getSku"]>> | undefined;
   for (const account of accounts) {
     try {
-      const adapter = createSupplierAdapter({ provider: account.provider, protocolVersion: account.protocolVersion, baseUrl: account.baseUrl, credentials: JSON.parse(account.credentialsJson), currency: account.currency, currencyDecimals: account.currencyDecimals });
+      const adapter = createSupplierAdapter({ provider: account.provider, protocolVersion: normalizeLegacyProtocolVersion(account.provider, account.protocolVersion), baseUrl: account.baseUrl, credentials: JSON.parse(account.credentialsJson), currency: account.currency, currencyDecimals: account.currencyDecimals });
       const connection = await adapter.testConnection();
       await db.update(supplierAccount).set({ balanceMinor: connection.balance.amountMinor, balanceSyncedAt: now, healthStatus: "healthy", consecutiveFailures: 0, lastErrorCode: null, lastErrorAt: null, lastSelectedAt: now, updatedAt: now }).where(eq(supplierAccount.id, account.id));
       refreshedAccountIds.push(account.id);
@@ -152,12 +159,7 @@ export async function assertSupplierSkuOrderable(database: D1Database, productSk
   const db = createDrizzleDb(database);
   const [binding] = await db.select().from(supplierBinding).where(and(eq(supplierBinding.productSkuId, productSkuId), eq(supplierBinding.enabled, true))).limit(1);
   if (!binding) appError("SUPPLIER_BINDING_NOT_FOUND");
-  const sourceAccounts = await db.select().from(supplierAccount).where(and(
-    eq(supplierAccount.provider, binding.provider),
-    eq(supplierAccount.normalizedApiOrigin, binding.normalizedApiOrigin),
-    eq(supplierAccount.protocolVersion, binding.protocolVersion),
-    eq(supplierAccount.enabled, true),
-  ));
+  const sourceAccounts = await findMatchingSupplierAccounts(db, binding, false);
   if (!sourceAccounts.length) {
     console.error("[supplier][eligibility] no enabled supplier account", { productSkuId, provider: binding.provider, bindingId: binding.id, normalizedApiOrigin: binding.normalizedApiOrigin, protocolVersion: binding.protocolVersion });
     appError("SUPPLIER_ACCOUNT_DISABLED");
@@ -172,7 +174,7 @@ export async function assertSupplierSkuOrderable(database: D1Database, productSk
   let lastError: unknown;
   for (const account of accounts) {
     try {
-      const adapter = createSupplierAdapter({ provider: account.provider, protocolVersion: account.protocolVersion, baseUrl: account.baseUrl, credentials: JSON.parse(account.credentialsJson), currency: account.currency, currencyDecimals: account.currencyDecimals });
+      const adapter = createSupplierAdapter({ provider: account.provider, protocolVersion: normalizeLegacyProtocolVersion(account.provider, account.protocolVersion), baseUrl: account.baseUrl, credentials: JSON.parse(account.credentialsJson), currency: account.currency, currencyDecimals: account.currencyDecimals });
       const [connection, remoteSku] = await Promise.all([
         adapter.testConnection(),
         adapter.getSku(binding.upstreamProductId, binding.upstreamSkuId),

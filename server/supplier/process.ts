@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull, lte, notInArray, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, lte, notInArray, or, sql } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { order, siteSetting, supplierAccount, supplierBinding, supplierOrder } from "@/database/drizzle/schema";
 import { createSupplierAdapter } from "./providers/factory";
@@ -261,7 +261,16 @@ async function processClaimedSupplierOrder(database: D1Database, task: SupplierO
       const liveAccount = { ...account, balanceMinor: connection.balance.amountMinor };
       if (!remoteSku.active || remoteSku.stockQuantity < task.quantity) throw new Error("supplier_stock_insufficient");
       if (BigInt(remoteSku.costMinor) > BigInt(binding.maxCostMinor)) throw new Error("supplier_live_quote_exceeds_limit");
-      quoteResult = quote({ ...binding, referenceCostMinor: remoteSku.costMinor }, liveAccount, task.quantity);
+      quoteResult = quote(
+        {
+          ...binding,
+          referenceCostMinor: remoteSku.costMinor,
+          stockQuantity: remoteSku.stockQuantity,
+          remoteStatus: remoteSku.active ? "active" : "inactive",
+        },
+        liveAccount,
+        task.quantity,
+      );
       if (adapter.quote) {
         try {
           const liveQuote = await adapter.quote({ skuId: snapshot.upstreamSkuId, quantity: task.quantity, purchaseContext });
@@ -362,9 +371,32 @@ async function supplierCallbackUrl(db: ReturnType<typeof createDrizzleDb>, accou
   }
 }
 
+async function recoverExpiredSubmittingTasks(db: ReturnType<typeof createDrizzleDb>, now: Date) {
+  const expiredLease = or(isNull(supplierOrder.leaseUntil), lte(supplierOrder.leaseUntil, now));
+  // Recover tasks left in `submitting` after a worker crash: never auto-resubmit
+  // when no upstreamOrderId was persisted, and resume reconciliation when one exists.
+  await db.update(supplierOrder).set({
+    state: "uncertain",
+    nextRetryAt: null,
+    lastErrorCode: "supplier_submit_lease_expired",
+    lastErrorMessage: "supplier_submit_lease_expired",
+    leaseToken: null,
+    leaseUntil: null,
+    updatedAt: now,
+  }).where(and(eq(supplierOrder.state, "submitting"), isNull(supplierOrder.upstreamOrderId), expiredLease));
+  await db.update(supplierOrder).set({
+    state: "processing",
+    nextRetryAt: now,
+    leaseToken: null,
+    leaseUntil: null,
+    updatedAt: now,
+  }).where(and(eq(supplierOrder.state, "submitting"), isNotNull(supplierOrder.upstreamOrderId), expiredLease));
+}
+
 export async function processPendingSupplierOrders(database: D1Database, _runtime: Runtime = {}, limit = 20) {
   const now = new Date();
   const db = createDrizzleDb(database);
+  await recoverExpiredSubmittingTasks(db, now);
   const tasks = await db.select({ id: supplierOrder.id }).from(supplierOrder).where(and(
     or(eq(supplierOrder.state, "pending"), eq(supplierOrder.state, "processing"), eq(supplierOrder.state, "uncertain"), eq(supplierOrder.state, "failed")),
     or(isNull(supplierOrder.leaseUntil), lte(supplierOrder.leaseUntil, now)),

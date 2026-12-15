@@ -4,9 +4,10 @@ import { createDrizzleDb } from "@/database/drizzle";
 import { supplierAccount, supplierOrder } from "@/database/drizzle/schema";
 import { completeSupplierOrderFromCallback } from "./process";
 import { signDujiaoNextRequest } from "./providers/signatures";
+import { normalizeLegacyProtocolVersion } from "./schema";
 
 const MAX_CALLBACK_BYTES = 1024 * 1024;
-const MAX_TIMESTAMP_SKEW_SECONDS = 60;
+const MAX_TIMESTAMP_SKEW_SECONDS = 300;
 const CALLBACK_SIGNING_PATH = "/api/v1/upstream/callback";
 const callbackSchema = z.object({
   event: z.string().min(1).max(120).optional(),
@@ -28,8 +29,8 @@ export async function handleDujiaoSupplierCallback(database: D1Database, account
   const signature = request.headers.get("Dujiao-Next-Signature") ?? "";
   if (!apiKey || !signature || !Number.isSafeInteger(timestamp) || Math.abs(Math.floor(now / 1000) - timestamp) > MAX_TIMESTAMP_SKEW_SECONDS) return response(false, "authentication_failed");
   const db = createDrizzleDb(database);
-  const [account] = await db.select().from(supplierAccount).where(and(eq(supplierAccount.id, accountId), eq(supplierAccount.provider, "dujiao_next"), eq(supplierAccount.protocolVersion, "dujiao_next_v1"))).limit(1);
-  if (!account) return response(false, "authentication_failed");
+  const [account] = await db.select().from(supplierAccount).where(and(eq(supplierAccount.id, accountId), eq(supplierAccount.provider, "dujiao_next"))).limit(1);
+  if (!account || normalizeLegacyProtocolVersion(account.provider, account.protocolVersion) !== "dujiao_next_v1") return response(false, "authentication_failed");
   let credentials: { apiKey?: string; apiSecret?: string };
   try { credentials = JSON.parse(account.credentialsJson) as { apiKey?: string; apiSecret?: string }; } catch { return response(false, "authentication_failed"); }
   if (credentials.apiKey !== apiKey || !credentials.apiSecret) return response(false, "authentication_failed");
