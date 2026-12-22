@@ -2,6 +2,7 @@ import { and, eq, inArray, isNull, lte, or } from "drizzle-orm";
 import { supplierAccount, supplierBinding } from "@/database/drizzle/schema";
 import { appError } from "@/lib/app-error";
 import { isSupplierAccountFailure } from "./error";
+import { parseStoredMinorBigInt } from "./money";
 import { createSupplierAdapter } from "./providers/factory";
 import { normalizeLegacyProtocolVersion, supplierPurchaseContextSchema } from "./schema";
 import type { SupplierDb } from "./import";
@@ -115,13 +116,13 @@ export async function assertSupplierSkuPublishable(db: SupplierDb, productSkuId:
     : [];
   const account = accounts.find((candidate) =>
     candidate.balanceMinor !== null
-    && BigInt(candidate.balanceMinor) - BigInt(candidate.reserveBalanceMinor) >= requiredCost
+    && BigInt(candidate.balanceMinor) - parseStoredMinorBigInt(candidate.reserveBalanceMinor) >= requiredCost
     && (candidate.maxOrderCostMinor === null || requiredCost <= BigInt(candidate.maxOrderCostMinor)),
   );
   if (!account) {
     const hasSufficientBalance = accounts.some((candidate) =>
       candidate.balanceMinor !== null
-      && BigInt(candidate.balanceMinor) - BigInt(candidate.reserveBalanceMinor) >= requiredCost,
+      && BigInt(candidate.balanceMinor) - parseStoredMinorBigInt(candidate.reserveBalanceMinor) >= requiredCost,
     );
     const hasAccountCostLimit = accounts.some((candidate) =>
       candidate.maxOrderCostMinor !== null && requiredCost > BigInt(candidate.maxOrderCostMinor),
@@ -194,7 +195,7 @@ export async function assertSupplierSkuOrderable(database: D1Database, productSk
       const total = BigInt(quote.totalCostMinor);
       if (BigInt(quote.unitCostMinor) > BigInt(binding.maxCostMinor)) appError("SUPPLIER_COST_LIMIT_EXCEEDED");
       if (account.maxOrderCostMinor !== null && total > BigInt(account.maxOrderCostMinor)) appError("SUPPLIER_ACCOUNT_COST_LIMIT");
-      if (BigInt(connection.balance.amountMinor) - BigInt(account.reserveBalanceMinor) < total) appError("SUPPLIER_BALANCE_INSUFFICIENT");
+      if (BigInt(connection.balance.amountMinor) - parseStoredMinorBigInt(account.reserveBalanceMinor) < total) appError("SUPPLIER_BALANCE_INSUFFICIENT");
       return { binding, account, quote };
     } catch (cause) {
       lastError = cause;

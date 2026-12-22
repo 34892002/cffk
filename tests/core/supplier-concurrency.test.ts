@@ -2,8 +2,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
 // @ts-expect-error Tests run with Bun, while this project intentionally omits Bun's global type package.
 import type { Database } from "bun:sqlite";
+import { provideTelefuncContext } from "telefunc";
+import { createDrizzleDb } from "../../database/drizzle";
 import { confirmOrderPayment } from "../../server/order/service";
+import { onTestSupplierAccount } from "../../server/supplier/admin.telefunc";
 import { handleDujiaoSupplierCallback } from "../../server/supplier/callback";
+import { assertSupplierSkuOrderable, assertSupplierSkuPublishable } from "../../server/supplier/eligibility";
+import { SupplierDomainError } from "../../server/supplier/error";
+import { normalizeStoredMinorInteger, parseStoredMinorBigInt } from "../../server/supplier/money";
 import {
   completeSupplierOrderFromCallback,
   processPendingSupplierOrders,
@@ -11,6 +17,7 @@ import {
   releaseSupplierReservation,
 } from "../../server/supplier/process";
 import { signDujiaoNextRequest } from "../../server/supplier/providers/signatures";
+import { captureRejectionCode } from "../helpers/assertions.ts";
 import { seedProduct } from "../helpers/fixtures.ts";
 import { createTestDatabase } from "../helpers/sqlite-d1";
 
@@ -105,6 +112,79 @@ function reserveBalance(sqlite: Database) {
         .get() as { reserve: string | number }
     ).reserve,
   );
+}
+
+function rawReserveBalance(sqlite: Database, accountId = "account-1") {
+  return sqlite
+    .query("SELECT reserveBalanceMinor, typeof(reserveBalanceMinor) AS tp FROM supplierAccount WHERE id = ?")
+    .get(accountId) as { reserveBalanceMinor: string; tp: string };
+}
+
+function rewriteSupplierAccountRealBinds(sql: string, values: unknown[]): string {
+  if (!/^UPDATE supplierAccount\b/i.test(sql.trimStart())) return sql;
+  let paramIndex = 0;
+  let inSingleQuote = false;
+  let rewritten = "";
+  for (let i = 0; i < sql.length; i += 1) {
+    const ch = sql[i]!;
+    if (ch === "'") {
+      rewritten += ch;
+      if (inSingleQuote && sql[i + 1] === "'") {
+        rewritten += "'";
+        i += 1;
+      } else {
+        inSingleQuote = !inSingleQuote;
+      }
+      continue;
+    }
+    if (!inSingleQuote && ch === "?") {
+      const value = values[paramIndex++];
+      rewritten += typeof value === "number" ? "CAST(? AS REAL)" : "?";
+      continue;
+    }
+    rewritten += ch;
+  }
+  return rewritten;
+}
+
+function wrapD1WithRealSupplierAccountNumbers(database: D1Database): D1Database {
+  const underlying = new WeakMap<D1PreparedStatement, D1PreparedStatement>();
+  const wrapStatement = (sql: string, values: unknown[] = []): D1PreparedStatement => {
+    const raw = database.prepare(rewriteSupplierAccountRealBinds(sql, values)).bind(...values);
+    const wrapped: D1PreparedStatement = {
+      bind(...nextValues: unknown[]) {
+        return wrapStatement(sql, nextValues);
+      },
+      first(...args: unknown[]) {
+        return (raw.first as (...innerArgs: unknown[]) => Promise<unknown>)(...args);
+      },
+      run(...args: unknown[]) {
+        return (raw.run as (...innerArgs: unknown[]) => Promise<unknown>)(...args);
+      },
+      all(...args: unknown[]) {
+        return (raw.all as (...innerArgs: unknown[]) => Promise<unknown>)(...args);
+      },
+      raw(...args: unknown[]) {
+        return (raw.raw as (...innerArgs: unknown[]) => Promise<unknown>)(...args);
+      },
+    } as D1PreparedStatement;
+    underlying.set(wrapped, raw);
+    return wrapped;
+  };
+  return {
+    prepare(sql: string) {
+      return wrapStatement(sql);
+    },
+    batch(statements: D1PreparedStatement[]) {
+      return database.batch(statements.map((statement) => underlying.get(statement) ?? statement));
+    },
+    exec(sql: string) {
+      return database.exec(sql);
+    },
+    dump() {
+      return database.dump();
+    },
+  } as D1Database;
 }
 
 describe("supplier order processing ownership", () => {
@@ -527,5 +607,256 @@ describe("supplier order processing ownership", () => {
     expect(await response.json()).toEqual({ ok: true, message: "received" });
     expect(context.sqlite.query("SELECT state FROM supplierOrder WHERE id = 1").get()).toEqual({ state: "supplied" });
     expect(context.sqlite.query("SELECT deliveryStatus FROM `order` WHERE id = 1").get()).toEqual({ deliveryStatus: "DELIVERED" });
+  });
+
+  test("normalizeStoredMinorInteger and parseStoredMinorBigInt accept integer-valued .0 strings and reject invalid values", () => {
+    expect(normalizeStoredMinorInteger("0")).toBe("0");
+    expect(normalizeStoredMinorInteger("1890")).toBe("1890");
+    expect(normalizeStoredMinorInteger("1890.0")).toBe("1890");
+    expect(normalizeStoredMinorInteger(" 0.00 ")).toBe("0");
+    expect(parseStoredMinorBigInt("0")).toBe(0n);
+    expect(parseStoredMinorBigInt("1890")).toBe(1890n);
+    expect(parseStoredMinorBigInt("1890.0")).toBe(1890n);
+    expect(parseStoredMinorBigInt(" 0.00 ")).toBe(0n);
+
+    for (const invalid of ["1890.5", "-1", "", "abc"]) {
+      let caught: unknown;
+      try {
+        normalizeStoredMinorInteger(invalid);
+      } catch (cause) {
+        caught = cause;
+      }
+      expect(caught).toBeInstanceOf(SupplierDomainError);
+      expect((caught as SupplierDomainError).code).toBe("invalid_supplier_money");
+
+      let caughtBigInt: unknown;
+      try {
+        parseStoredMinorBigInt(invalid);
+      } catch (cause) {
+        caughtBigInt = cause;
+      }
+      expect(caughtBigInt).toBeInstanceOf(SupplierDomainError);
+      expect((caughtBigInt as SupplierDomainError).code).toBe("invalid_supplier_money");
+    }
+  });
+
+  test("reserve and release keep reserveBalanceMinor as integer text under D1 REAL number binding", async () => {
+    const context = createTestDatabase();
+    databases.push(context);
+    const wrappedDb = wrapD1WithRealSupplierAccountNumbers(context.database);
+    const now = Date.now();
+    seedProduct(context.sqlite, {
+      productId: 1,
+      name: "Supplier product",
+      slug: "supplier-product",
+      sku: {
+        id: 1,
+        name: "SKU",
+        price: 2500,
+        fulfillmentSource: "SUPPLIER",
+        deliveryType: "SUPPLIER",
+        fixedDeliveryContent: null,
+        maxBuy: 10,
+      },
+    });
+    context.sqlite.query(
+      "INSERT INTO supplierAccount (id, provider, baseUrl, normalizedApiOrigin, protocolVersion, name, credentialsJson, balanceMinor, reserveBalanceMinor, enabled, createdAt, updatedAt) VALUES ('account-1', 'dujiao_next', 'https://supplier.example', 'https://supplier.example', 'dujiao_next_v1', 'Account', ?, '10000', '0', 1, ?, ?)",
+    ).run(JSON.stringify({ apiKey: "key", apiSecret: "secret" }), now, now);
+    context.sqlite.query(
+      "INSERT INTO supplierBinding (id, productSkuId, provider, normalizedApiOrigin, protocolVersion, upstreamProductId, upstreamSkuId, upstreamProductName, upstreamSkuName, referenceCostMinor, maxCostMinor, stockQuantity, remoteStatus, createdAt, updatedAt) VALUES (1, 1, 'dujiao_next', 'https://supplier.example', 'dujiao_next_v1', '10', '1', 'Supplier product', 'SKU', '1890', '2000', 5, 'active', ?, ?)",
+    ).run(now, now);
+    for (const id of [1, 2]) {
+      context.sqlite.query(
+        "INSERT INTO `order` (id, orderNo, productId, productSkuId, productNameSnapshot, productSkuNameSnapshot, unitPrice, quantity, amount, contactType, paymentProvider, fulfillmentSourceSnapshot, deliveryTypeSnapshot, status, paymentStatus, deliveryStatus, createdAt, updatedAt) VALUES (?, ?, 1, 1, 'Supplier product', 'SKU', 2500, 1, 2500, 'EMAIL', 'TEST', 'SUPPLIER', 'SUPPLIER', 'PAID', 'PAID', 'NOT_DELIVERED', ?, ?)",
+      ).run(id, `ORDER-REAL-${id}`, now, now);
+      context.sqlite.query(
+        "INSERT INTO supplierOrder (id, orderId, productSkuId, supplierBindingId, selectedAccountId, quantity, reservedCostMinor, accountLockedAt, bindingSnapshotJson, state, createdAt, updatedAt) VALUES (?, ?, 1, 1, NULL, 1, NULL, NULL, '{\"upstreamProductId\":\"10\",\"upstreamSkuId\":\"1\"}', 'pending', ?, ?)",
+      ).run(id, id, now, now);
+    }
+
+    let orderSeq = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(new Request(input, init).url).pathname;
+      if (path.endsWith("/ping")) return Response.json({ ok: true, site_name: "Upstream", balance: "100.00", currency: "CNY" });
+      if (path.endsWith("/products/10")) {
+        return Response.json({
+          ok: true,
+          product: {
+            id: 10,
+            title: { "zh-CN": "Supplier product" },
+            description: null,
+            images: [],
+            tags: [],
+            category_id: 0,
+            is_active: true,
+            skus: [{ id: 1, sku_code: "SKU", spec_values: null, price_amount: "18.90", member_price: null, stock_quantity: 5, is_active: true }],
+          },
+        });
+      }
+      if (path.endsWith("/orders")) {
+        orderSeq += 1;
+        return Response.json({ ok: true, order_id: 2000 + orderSeq, status: "paid", currency: "CNY" });
+      }
+      throw new Error(`unexpected path: ${path}`);
+    }) as unknown as typeof fetch;
+
+    expect(await processSupplierOrder(wrappedDb, 1)).toEqual({ status: "processing" });
+    expect(rawReserveBalance(context.sqlite)).toEqual({ reserveBalanceMinor: "1890", tp: "text" });
+
+    expect(await processSupplierOrder(wrappedDb, 2)).toEqual({ status: "processing" });
+    expect(rawReserveBalance(context.sqlite)).toEqual({ reserveBalanceMinor: "3780", tp: "text" });
+
+    expect(await completeSupplierOrderFromCallback(wrappedDb, 1, "2001", ["CARD-1"])).toEqual({ status: "supplied", duplicate: false });
+    expect(rawReserveBalance(context.sqlite)).toEqual({ reserveBalanceMinor: "1890", tp: "text" });
+
+    expect(await completeSupplierOrderFromCallback(wrappedDb, 2, "2002", ["CARD-2"])).toEqual({ status: "supplied", duplicate: false });
+    expect(rawReserveBalance(context.sqlite)).toEqual({ reserveBalanceMinor: "0", tp: "text" });
+  });
+
+  test("legacy 1890.0 reserveBalanceMinor is parsed accurately in checks and self-healed on write", async () => {
+    const acgContext = createTestDatabase();
+    databases.push(acgContext);
+    const now = Date.now();
+    seedProduct(acgContext.sqlite, {
+      productId: 1,
+      name: "ACG product",
+      slug: "acg-product",
+      sku: {
+        id: 1,
+        name: "SKU",
+        price: 500,
+        fulfillmentSource: "SUPPLIER",
+        deliveryType: "SUPPLIER",
+        fixedDeliveryContent: null,
+        maxBuy: 10,
+      },
+    });
+    acgContext.sqlite.query(
+      "INSERT INTO supplierAccount (id, provider, baseUrl, normalizedApiOrigin, protocolVersion, name, credentialsJson, balanceMinor, reserveBalanceMinor, enabled, createdAt, updatedAt) VALUES ('account-1', 'acg', 'https://supplier.example', 'https://supplier.example', 'acg_v3.1.2_plus', 'Account', ?, '2000', '1890.0', 1, ?, ?)",
+    ).run(JSON.stringify({ apiId: "api-id", appKey: "app-key" }), now, now);
+    acgContext.sqlite.query(
+      "INSERT INTO supplierBinding (id, productSkuId, provider, normalizedApiOrigin, protocolVersion, upstreamProductId, upstreamSkuId, upstreamProductName, upstreamSkuName, referenceCostMinor, maxCostMinor, stockQuantity, remoteStatus, createdAt, updatedAt) VALUES (1, 1, 'acg', 'https://supplier.example', 'acg_v3.1.2_plus', 'sku-acg', 'sku-acg', 'ACG product', 'SKU', '200', '300', 5, 'active', ?, ?)",
+    ).run(now, now);
+
+    let acgBalance = "20.00";
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(new Request(input, init).url).pathname;
+      const data = path.endsWith("/authentication/connect")
+        ? { username: "ACG", balance: acgBalance }
+        : path.endsWith("/commodity/item")
+          ? { code: "sku-acg", name: "ACG SKU", price: "2.00", user_price: "2.00", factory_price: "2.00", stock: 5, status: 1 }
+          : path.endsWith("/commodity/valuation")
+            ? { price: "2.00" }
+            : { stock: 5 };
+      return Response.json({ code: 200, data });
+    }) as unknown as typeof fetch;
+
+    expect(await captureRejectionCode(() => assertSupplierSkuOrderable(acgContext.database, 1, 1))).toBe("SUPPLIER_BALANCE_INSUFFICIENT");
+    expect(await captureRejectionCode(() => assertSupplierSkuPublishable(createDrizzleDb(acgContext.database), 1, 1))).toBe("SUPPLIER_BALANCE_INSUFFICIENT");
+
+    acgBalance = "100.00";
+    await expect(assertSupplierSkuOrderable(acgContext.database, 1, 1)).resolves.toMatchObject({ binding: { id: 1 }, account: { id: "account-1" } });
+    await expect(assertSupplierSkuPublishable(createDrizzleDb(acgContext.database), 1, 1)).resolves.toMatchObject({ binding: { id: 1 }, account: { id: "account-1" } });
+
+    const dujiaoContext = createTestDatabase();
+    databases.push(dujiaoContext);
+    const wrappedDb = wrapD1WithRealSupplierAccountNumbers(dujiaoContext.database);
+    seedProduct(dujiaoContext.sqlite, {
+      productId: 1,
+      name: "Supplier product",
+      slug: "supplier-product",
+      sku: {
+        id: 1,
+        name: "SKU",
+        price: 500,
+        fulfillmentSource: "SUPPLIER",
+        deliveryType: "SUPPLIER",
+        fixedDeliveryContent: null,
+        maxBuy: 10,
+      },
+    });
+    dujiaoContext.sqlite.query(
+      "INSERT INTO supplierAccount (id, provider, baseUrl, normalizedApiOrigin, protocolVersion, name, credentialsJson, balanceMinor, reserveBalanceMinor, enabled, createdAt, updatedAt) VALUES ('account-1', 'dujiao_next', 'https://supplier.example', 'https://supplier.example', 'dujiao_next_v1', 'Account', ?, '10000', '1890.0', 1, ?, ?)",
+    ).run(JSON.stringify({ apiKey: "key", apiSecret: "secret" }), now, now);
+    dujiaoContext.sqlite.query(
+      "INSERT INTO supplierBinding (id, productSkuId, provider, normalizedApiOrigin, protocolVersion, upstreamProductId, upstreamSkuId, upstreamProductName, upstreamSkuName, referenceCostMinor, maxCostMinor, stockQuantity, remoteStatus, createdAt, updatedAt) VALUES (1, 1, 'dujiao_next', 'https://supplier.example', 'dujiao_next_v1', '10', '1', 'Supplier product', 'SKU', '100', '200', 5, 'active', ?, ?)",
+    ).run(now, now);
+    dujiaoContext.sqlite.query(
+      "INSERT INTO `order` (id, orderNo, productId, productSkuId, productNameSnapshot, productSkuNameSnapshot, unitPrice, quantity, amount, contactType, paymentProvider, fulfillmentSourceSnapshot, deliveryTypeSnapshot, status, paymentStatus, deliveryStatus, createdAt, updatedAt) VALUES (1, 'ORDER-HEAL-1', 1, 1, 'Supplier product', 'SKU', 500, 1, 500, 'EMAIL', 'TEST', 'SUPPLIER', 'SUPPLIER', 'PAID', 'PAID', 'NOT_DELIVERED', ?, ?)",
+    ).run(now, now);
+    dujiaoContext.sqlite.query(
+      "INSERT INTO supplierOrder (id, orderId, productSkuId, supplierBindingId, selectedAccountId, quantity, reservedCostMinor, accountLockedAt, bindingSnapshotJson, state, createdAt, updatedAt) VALUES (1, 1, 1, 1, NULL, 1, NULL, NULL, '{\"upstreamProductId\":\"10\",\"upstreamSkuId\":\"1\"}', 'pending', ?, ?)",
+    ).run(now, now);
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(new Request(input, init).url).pathname;
+      if (path.endsWith("/ping")) return Response.json({ ok: true, site_name: "Upstream", balance: "100.00", currency: "CNY" });
+      if (path.endsWith("/products/10")) {
+        return Response.json({
+          ok: true,
+          product: {
+            id: 10,
+            title: { "zh-CN": "Supplier product" },
+            description: null,
+            images: [],
+            tags: [],
+            category_id: 0,
+            is_active: true,
+            skus: [{ id: 1, sku_code: "SKU", spec_values: null, price_amount: "1.00", member_price: null, stock_quantity: 5, is_active: true }],
+          },
+        });
+      }
+      if (path.endsWith("/orders")) return Response.json({ ok: true, order_id: 3001, status: "paid", currency: "CNY" });
+      throw new Error(`unexpected path: ${path}`);
+    }) as unknown as typeof fetch;
+
+    expect(await processSupplierOrder(wrappedDb, 1)).toEqual({ status: "processing" });
+    expect(rawReserveBalance(dujiaoContext.sqlite)).toEqual({ reserveBalanceMinor: "1990", tp: "text" });
+  });
+
+  test("onTestSupplierAccount atomically heals integer .0 reserveBalanceMinor without clobbering concurrent updates or non-integer values", async () => {
+    const context = createTestDatabase();
+    databases.push(context);
+    const now = Date.now();
+    const creds = JSON.stringify({ apiKey: "key", apiSecret: "secret" });
+    context.sqlite.query(
+      "INSERT INTO supplierAccount (id, provider, baseUrl, normalizedApiOrigin, protocolVersion, name, credentialsJson, balanceMinor, reserveBalanceMinor, enabled, createdAt, updatedAt) VALUES ('account-1', 'dujiao_next', 'https://supplier.example', 'https://supplier.example', 'dujiao_next_v1', 'Account 1', ?, '0', '1890.0', 1, ?, ?)",
+    ).run(creds, now, now);
+    context.sqlite.query(
+      "INSERT INTO supplierAccount (id, provider, baseUrl, normalizedApiOrigin, protocolVersion, name, credentialsJson, balanceMinor, reserveBalanceMinor, enabled, createdAt, updatedAt) VALUES ('account-2', 'dujiao_next', 'https://supplier.example', 'https://supplier.example', 'dujiao_next_v1', 'Account 2', ?, '0', '0', 1, ?, ?)",
+    ).run(creds, now, now);
+    context.sqlite.query(
+      "INSERT INTO supplierAccount (id, provider, baseUrl, normalizedApiOrigin, protocolVersion, name, credentialsJson, balanceMinor, reserveBalanceMinor, enabled, createdAt, updatedAt) VALUES ('account-3', 'dujiao_next', 'https://supplier.example', 'https://supplier.example', 'dujiao_next_v1', 'Account 3', ?, '0', '1890.5', 1, ?, ?)",
+    ).run(creds, now, now);
+
+    provideTelefuncContext({ env: { DB: context.database }, user: { id: "root" }, isAdmin: true });
+
+    let mutateDuringPing = false;
+    globalThis.fetch = (async () => {
+      if (mutateDuringPing) {
+        context.sqlite.query("UPDATE supplierAccount SET reserveBalanceMinor = '500' WHERE id = 'account-2'").run();
+      }
+      return Response.json({ ok: true, site_name: "Upstream", balance: "100.00", currency: "CNY" });
+    }) as unknown as typeof fetch;
+
+    await onTestSupplierAccount({ id: "account-1" });
+    expect(context.sqlite.query("SELECT balanceMinor, reserveBalanceMinor FROM supplierAccount WHERE id = 'account-1'").get()).toEqual({
+      balanceMinor: "10000",
+      reserveBalanceMinor: "1890",
+    });
+
+    mutateDuringPing = true;
+    await onTestSupplierAccount({ id: "account-2" });
+    expect(rawReserveBalance(context.sqlite, "account-2")).toEqual({
+      reserveBalanceMinor: "500",
+      tp: "text",
+    });
+
+    mutateDuringPing = false;
+    await onTestSupplierAccount({ id: "account-3" });
+    expect(rawReserveBalance(context.sqlite, "account-3")).toEqual({
+      reserveBalanceMinor: "1890.5",
+      tp: "text",
+    });
   });
 });

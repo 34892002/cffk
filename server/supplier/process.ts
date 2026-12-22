@@ -5,6 +5,7 @@ import { createSupplierAdapter } from "./providers/factory";
 import { enqueueOrderEvent } from "@/server/email/order-events";
 import { normalizeLegacyProtocolVersion } from "./schema";
 import { isSupplierAccountFailureCode } from "./error";
+import { parseStoredMinorBigInt } from "./money";
 
 
 const RETRY_DELAY_MS = 5 * 60 * 1000;
@@ -59,7 +60,7 @@ function quote(binding: typeof supplierBinding.$inferSelect, account: typeof sup
   if (binding.remoteStatus !== "active" || binding.stockQuantity < quantity) throw new Error("supplier_stock_insufficient");
   if (unitCostMinor > BigInt(binding.maxCostMinor)) throw new Error("supplier_binding_cost_limit");
   if (account.maxOrderCostMinor !== null && totalCostMinor > BigInt(account.maxOrderCostMinor)) throw new Error("supplier_account_cost_limit");
-  if (account.balanceMinor === null || BigInt(account.balanceMinor) - BigInt(account.reserveBalanceMinor) < totalCostMinor) throw new Error("supplier_balance_insufficient");
+  if (account.balanceMinor === null || BigInt(account.balanceMinor) - parseStoredMinorBigInt(account.reserveBalanceMinor) < totalCostMinor) throw new Error("supplier_balance_insufficient");
   return { unitCostMinor: unitCostMinor.toString(), totalCostMinor: totalCostMinor.toString() };
 }
 
@@ -76,20 +77,20 @@ async function markAccountFailure(db: ReturnType<typeof createDrizzleDb>, accoun
 async function reserveSupplierFunds(database: D1Database, taskId: number, accountId: string, totalCostMinor: string, leaseToken: string) {
   const amount = BigInt(totalCostMinor);
   if (amount < 0n || amount > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error("supplier_cost_invalid");
-  const amountNumber = Number(amount);
+  const amountText = amount.toString();
   const now = Date.now();
-  const reserved = await database.prepare("UPDATE supplierAccount SET reserveBalanceMinor = CAST(reserveBalanceMinor AS INTEGER) + ?, updatedAt = ? WHERE id = ? AND enabled = 1 AND balanceMinor IS NOT NULL AND CAST(balanceMinor AS INTEGER) >= CAST(reserveBalanceMinor AS INTEGER) + ?").bind(amountNumber, now, accountId, amountNumber).run();
+  const reserved = await database.prepare("UPDATE supplierAccount SET reserveBalanceMinor = CAST(CAST(reserveBalanceMinor AS INTEGER) + CAST(? AS INTEGER) AS TEXT), updatedAt = ? WHERE id = ? AND enabled = 1 AND balanceMinor IS NOT NULL AND CAST(balanceMinor AS INTEGER) >= CAST(reserveBalanceMinor AS INTEGER) + CAST(? AS INTEGER)").bind(amountText, now, accountId, amountText).run();
   if (Number(reserved.meta.changes) !== 1) throw new Error("supplier_balance_insufficient");
-  const claimed = await database.prepare("UPDATE supplierOrder SET accountLockedAt = ?, reservedCostMinor = ?, updatedAt = ? WHERE id = ? AND selectedAccountId = ? AND accountLockedAt IS NULL AND state IN ('pending', 'failed') AND upstreamOrderId IS NULL AND leaseToken = ?").bind(now, totalCostMinor, now, taskId, accountId, leaseToken).run();
+  const claimed = await database.prepare("UPDATE supplierOrder SET accountLockedAt = ?, reservedCostMinor = ?, updatedAt = ? WHERE id = ? AND selectedAccountId = ? AND accountLockedAt IS NULL AND state IN ('pending', 'failed') AND upstreamOrderId IS NULL AND leaseToken = ?").bind(now, amountText, now, taskId, accountId, leaseToken).run();
   if (Number(claimed.meta.changes) !== 1) {
-    await releaseSupplierFunds(database, accountId, totalCostMinor);
+    await releaseSupplierFunds(database, accountId, amountText);
     throw new Error("supplier_order_claim_conflict");
   }
 }
 
 async function releaseSupplierFunds(database: D1Database, accountId: string | null, totalCostMinor: string | null) {
   if (!accountId || !totalCostMinor) return;
-  await database.prepare("UPDATE supplierAccount SET reserveBalanceMinor = MAX(0, CAST(reserveBalanceMinor AS INTEGER) - ?), updatedAt = ? WHERE id = ?").bind(totalCostMinor, Date.now(), accountId).run();
+  await database.prepare("UPDATE supplierAccount SET reserveBalanceMinor = CAST(MAX(0, CAST(reserveBalanceMinor AS INTEGER) - CAST(? AS INTEGER)) AS TEXT), updatedAt = ? WHERE id = ?").bind(totalCostMinor, Date.now(), accountId).run();
 }
 
 async function releaseReservedFunds(database: D1Database, taskId: number, leaseToken: string, clearSelection: boolean) {
@@ -102,7 +103,7 @@ async function releaseReservedFunds(database: D1Database, taskId: number, leaseT
   const statements = [
     database.prepare(`UPDATE supplierOrder SET reservedCostMinor = NULL, accountLockedAt = NULL${selectionReset}, updatedAt = ? WHERE id = ? AND leaseToken = ? AND state NOT IN ('supplied', 'refunded')`).bind(now, taskId, leaseToken),
   ];
-  if (amount) statements.push(database.prepare("UPDATE supplierAccount SET reserveBalanceMinor = MAX(0, CAST(reserveBalanceMinor AS INTEGER) - ?), updatedAt = ? WHERE id = ? AND (SELECT changes()) = 1").bind(amount, now, row.selectedAccountId));
+  if (amount) statements.push(database.prepare("UPDATE supplierAccount SET reserveBalanceMinor = CAST(MAX(0, CAST(reserveBalanceMinor AS INTEGER) - CAST(? AS INTEGER)) AS TEXT), updatedAt = ? WHERE id = ? AND (SELECT changes()) = 1").bind(amount, now, row.selectedAccountId));
   const results = await database.batch(statements);
   return results[0]?.meta.changes === 1;
 }
@@ -120,7 +121,7 @@ export async function releaseSupplierReservation(database: D1Database, taskId: n
   const statements = [
     database.prepare("UPDATE supplierOrder SET reservedCostMinor = NULL, selectedAccountId = NULL, selectedCredentialsRevision = NULL, accountLockedAt = NULL, providerRequestNo = NULL, quotedUnitCostMinor = NULL, totalCostMinor = NULL, updatedAt = ? WHERE id = ? AND selectedAccountId = ? AND upstreamOrderId IS NULL AND (reservedCostMinor IS NOT NULL OR accountLockedAt IS NOT NULL) AND state NOT IN ('supplied', 'refunded', 'uncertain') AND (leaseUntil IS NULL OR leaseUntil <= ?)").bind(now, taskId, row.selectedAccountId, now),
   ];
-  if (amount) statements.push(database.prepare("UPDATE supplierAccount SET reserveBalanceMinor = MAX(0, CAST(reserveBalanceMinor AS INTEGER) - ?), updatedAt = ? WHERE id = ? AND (SELECT changes()) = 1").bind(amount, now, row.selectedAccountId));
+  if (amount) statements.push(database.prepare("UPDATE supplierAccount SET reserveBalanceMinor = CAST(MAX(0, CAST(reserveBalanceMinor AS INTEGER) - CAST(? AS INTEGER)) AS TEXT), updatedAt = ? WHERE id = ? AND (SELECT changes()) = 1").bind(amount, now, row.selectedAccountId));
   const results = await database.batch(statements);
   return results[0]?.meta.changes === 1;
 }
@@ -180,7 +181,7 @@ async function fulfillSupplierOrder(database: D1Database, task: SupplierOrderRow
     database.prepare("INSERT INTO orderDelivery (orderId, deliveryType, attemptToken, contentSnapshot, errorCode, status, createdAt) SELECT id, 'SUPPLIER', ?, ?, NULL, 'SUCCESS', ? FROM `order` WHERE id = ? AND fulfillmentSourceSnapshot = 'SUPPLIER' AND EXISTS (SELECT 1 FROM supplierOrder WHERE id = ? AND leaseToken = ? AND state IN ('submitting', 'processing', 'uncertain')) AND NOT EXISTS (SELECT 1 FROM orderDelivery WHERE attemptToken = ?)").bind(`supplier:${task.id}`, content, now, task.orderId, task.id, leaseToken, `supplier:${task.id}`),
     database.prepare("UPDATE supplierOrder SET deliveryRecordId = (SELECT id FROM orderDelivery WHERE attemptToken = ?), state = 'supplied', suppliedAt = ?, reservedCostMinor = NULL, lastErrorCode = NULL, lastErrorMessage = NULL, leaseToken = NULL, leaseUntil = NULL, updatedAt = ? WHERE id = ? AND leaseToken = ? AND state IN ('submitting', 'processing', 'uncertain')").bind(`supplier:${task.id}`, now, now, task.id, leaseToken),
   ];
-  if (amount && task.selectedAccountId) statements.push(database.prepare("UPDATE supplierAccount SET reserveBalanceMinor = MAX(0, CAST(reserveBalanceMinor AS INTEGER) - ?), updatedAt = ? WHERE id = ? AND (SELECT changes()) = 1").bind(amount, now, task.selectedAccountId));
+  if (amount && task.selectedAccountId) statements.push(database.prepare("UPDATE supplierAccount SET reserveBalanceMinor = CAST(MAX(0, CAST(reserveBalanceMinor AS INTEGER) - CAST(? AS INTEGER)) AS TEXT), updatedAt = ? WHERE id = ? AND (SELECT changes()) = 1").bind(amount, now, task.selectedAccountId));
   statements.push(database.prepare("UPDATE `order` SET status = 'DELIVERED', deliveryStatus = 'DELIVERED', deliveredAt = ?, updatedAt = ? WHERE id = ? AND paymentStatus = 'PAID' AND fulfillmentSourceSnapshot = 'SUPPLIER' AND deliveryStatus != 'DELIVERED' AND EXISTS (SELECT 1 FROM supplierOrder WHERE id = ? AND state = 'supplied')").bind(now, now, task.orderId, task.id));
   const results = await database.batch(statements);
   if (results[1]?.meta.changes !== 1) return false;
@@ -277,7 +278,7 @@ async function processClaimedSupplierOrder(database: D1Database, task: SupplierO
           if (!isNonNegativeMinor(liveQuote.unitCostMinor) || !isNonNegativeMinor(liveQuote.totalCostMinor)) throw new Error("supplier_live_quote_invalid");
           if (BigInt(liveQuote.unitCostMinor) > BigInt(binding.maxCostMinor)) throw new Error("supplier_live_quote_exceeds_limit");
           if (BigInt(liveQuote.totalCostMinor) > BigInt(account.maxOrderCostMinor ?? liveQuote.totalCostMinor)) throw new Error("supplier_account_cost_limit");
-          if (BigInt(connection.balance.amountMinor) - BigInt(account.reserveBalanceMinor) < BigInt(liveQuote.totalCostMinor)) throw new Error("supplier_balance_insufficient");
+          if (BigInt(connection.balance.amountMinor) - parseStoredMinorBigInt(account.reserveBalanceMinor) < BigInt(liveQuote.totalCostMinor)) throw new Error("supplier_balance_insufficient");
           quoteResult = liveQuote;
         } catch (cause) {
           const code = errorCode(cause);

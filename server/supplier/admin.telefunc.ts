@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, like, or } from "drizzle-orm";
+import { and, asc, count, desc, eq, like, or, sql } from "drizzle-orm";
 import { telefuncAction } from "@/server/telefunc-action";
 import { requireAdmin } from "@/server/telefunc-context";
 import { appError } from "@/lib/app-error";
@@ -109,6 +109,15 @@ export const onTestSupplierAccount = telefuncAction(async (input: unknown) => {
   if (!account) appError("SUPPLIER_ACCOUNT_NOT_FOUND");
   const adapter = createSupplierAdapter({ provider: account.provider, protocolVersion: normalizeLegacyProtocolVersion(account.provider, account.protocolVersion), baseUrl: account.baseUrl, credentials: JSON.parse(account.credentialsJson), currency: account.currency, currencyDecimals: account.currencyDecimals });
   const result = await adapter.testConnection();
-  await db.update(supplierAccount).set({ balanceMinor: result.balance.amountMinor, balanceSyncedAt: new Date(), healthStatus: "healthy", consecutiveFailures: 0, lastErrorCode: null, lastErrorAt: null, updatedAt: new Date() }).where(eq(supplierAccount.id, account.id));
+  await db.update(supplierAccount).set({
+    balanceMinor: result.balance.amountMinor,
+    balanceSyncedAt: new Date(),
+    reserveBalanceMinor: sql<string>`CASE WHEN ${supplierAccount.reserveBalanceMinor} GLOB '[0-9]*' AND NOT (${supplierAccount.reserveBalanceMinor} GLOB '*[^0-9.]*') AND ${supplierAccount.reserveBalanceMinor} LIKE '%.%' AND ${supplierAccount.reserveBalanceMinor} NOT LIKE '%.%.%' AND CAST(${supplierAccount.reserveBalanceMinor} AS REAL) = CAST(${supplierAccount.reserveBalanceMinor} AS INTEGER) THEN CAST(MAX(0, CAST(${supplierAccount.reserveBalanceMinor} AS INTEGER)) AS TEXT) ELSE ${supplierAccount.reserveBalanceMinor} END`,
+    healthStatus: "healthy",
+    consecutiveFailures: 0,
+    lastErrorCode: null,
+    lastErrorAt: null,
+    updatedAt: new Date(),
+  }).where(eq(supplierAccount.id, account.id));
   return result;
 });
