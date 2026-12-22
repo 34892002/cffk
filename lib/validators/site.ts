@@ -1,5 +1,6 @@
 import { normalizeSiteTimezone } from "@/lib/site-timezone";
 import type { ContentTranslations } from "@/lib/content-translations";
+import { CUSTOM_CODE_MAX_LENGTH, validateCustomCode, type CustomCodeSlot } from "./custom-code";
 
 const URL_PROTOCOLS = new Set(["http:", "https:"]);
 
@@ -48,6 +49,15 @@ function optionalImageUrl(value: unknown, field: string) {
   return url;
 }
 
+function optionalCustomCode(value: unknown, slot: CustomCodeSlot) {
+  const field = slot === "head" ? "SITE_HEAD_CODE" : "SITE_FOOTER_CODE";
+  const normalized = optionalText(value, field, CUSTOM_CODE_MAX_LENGTH);
+  if (!normalized) return null;
+  const result = validateCustomCode(normalized, slot);
+  if (!result.ok) throw new Error(result.code);
+  return normalized;
+}
+
 export type SiteSettingsInput = {
   siteName: string;
   siteUrl?: string | null;
@@ -91,8 +101,8 @@ export function validateSiteSettingsInput(input: SiteSettingsInput) {
     supportContact: optionalText(input.supportContact, "SITE_SUPPORT_CONTACT", 2_000),
     footerText: optionalText(input.footerText, "SITE_FOOTER_TEXT", 1_000),
     orderNotice: optionalText(input.orderNotice, "SITE_ORDER_NOTICE", 2_000),
-    headCode: optionalText(input.headCode, "SITE_HEAD_CODE", 20_000),
-    footerCode: optionalText(input.footerCode, "SITE_FOOTER_CODE", 20_000),
+    headCode: optionalCustomCode(input.headCode, "head"),
+    footerCode: optionalCustomCode(input.footerCode, "footer"),
     registrationEnabled: input.registrationEnabled === true,
     timezone,
   };

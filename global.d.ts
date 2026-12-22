@@ -6,6 +6,8 @@ declare global {
   namespace Vike {
     interface PageContextServer {
       env: Env;
+      // Server-only custom code for SSR injection; never add to passToClient.
+      siteCustomCode?: { headCode: string; footerCode: string };
     }
     interface PageContext {
       // Set by `betterAuthSessionMiddleware`; only `user` is passed to public clients.

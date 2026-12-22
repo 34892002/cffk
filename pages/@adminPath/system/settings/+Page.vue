@@ -221,13 +221,13 @@
 
             <FieldSet class="gap-4">
               <FieldLegend>自定义代码</FieldLegend>
-              <FieldDescription>当前仅保存代码，尚未启用页面注入。请勿填写密钥、令牌或用户数据。</FieldDescription>
+              <FieldDescription>保存后将注入所有前台页面（不包含后台管理、后台登录和初始化页）。请仅填写可信代码，切勿包含密钥、令牌或敏感数据。</FieldDescription>
               <div class="grid gap-4 md:grid-cols-2">
                 <VeeField v-slot="{ componentField, errors }" name="headCode" :validate-on-input="true">
                   <Field :data-invalid="errors.length > 0">
                     <FieldLabel for="site-head-code">页头代码（head）</FieldLabel>
                     <Textarea id="site-head-code" v-bind="componentField" rows="6" spellcheck="false" class="min-h-36 font-mono text-xs leading-5" placeholder="&lt;meta name=&quot;...&quot; content=&quot;...&quot;&gt;" :aria-invalid="errors.length > 0" />
-                    <FieldDescription>预留用于第三方验证或额外 Meta 标签，启用前需经过安全审核。</FieldDescription>
+                    <FieldDescription>插入到 &lt;/head&gt; 前，适用于站点验证、统计脚本或自定义样式；仅支持 meta、link、style、script、noscript 标签及注释，不支持 title、base 或正文标签。</FieldDescription>
                     <FieldError v-if="errors.length" :errors="errors" />
                   </Field>
                 </VeeField>
@@ -236,7 +236,7 @@
                   <Field :data-invalid="errors.length > 0">
                     <FieldLabel for="site-footer-code">页脚代码（body）</FieldLabel>
                     <Textarea id="site-footer-code" v-bind="componentField" rows="6" spellcheck="false" class="min-h-36 font-mono text-xs leading-5" placeholder="&lt;script&gt;...&lt;/script&gt;" :aria-invalid="errors.length > 0" />
-                    <FieldDescription>预留用于可信脚本；启用前需确认脚本来源和安全性。</FieldDescription>
+                    <FieldDescription>插入到 &lt;/body&gt; 前，适用于统计代码、客服挂件等可信脚本或页脚片段；标签与注释需完整闭合。</FieldDescription>
                     <FieldError v-if="errors.length" :errors="errors" />
                   </Field>
                 </VeeField>
@@ -324,7 +324,9 @@ import { Switch } from "@/components/ui/switch";
 import { Combobox, ComboboxAnchor, ComboboxEmpty, ComboboxGroup, ComboboxInput, ComboboxItem, ComboboxList, ComboboxTrigger, ComboboxViewport } from "@/components/ui/combobox";
 import { ChevronsUpDownIcon } from "@lucide/vue";
 import { Textarea } from "@/components/ui/textarea";
+import { errorMessageForCode } from "@/lib/error-messages";
 import { SITE_TIMEZONES } from "@/lib/site-timezone";
+import { validateCustomCode } from "@/lib/validators/custom-code";
 import { normalizeSiteImageUrl } from "@/lib/validators/site";
 import { SUPPORTED_CURRENCIES, currencyLabel, currencyMeta, formatRate, isCurrencyCode, parseExchangeRate, type CurrencyCode } from "@/lib/money";
 import { runTelefunc, userErrorMessage } from "@/lib/telefunc-client";
@@ -359,8 +361,16 @@ const formSchema = toTypedSchema(z.object({
   supportContact: z.string().trim().max(2_000, "客服联系方式不能超过 2,000 个字符。"),
   footerText: z.string().trim().max(1_000, "页脚文案不能超过 1,000 个字符。"),
   orderNotice: z.string().trim().max(2_000, "下单提示不能超过 2,000 个字符。"),
-  headCode: z.string().trim().max(20_000, "页头代码不能超过 20,000 个字符。"),
-  footerCode: z.string().trim().max(20_000, "页脚代码不能超过 20,000 个字符。"),
+  headCode: z.string().trim().max(20_000, "页头代码不能超过 20,000 个字符。").superRefine((value, ctx) => {
+    if (!value) return;
+    const result = validateCustomCode(value, "head");
+    if (!result.ok) ctx.addIssue({ code: "custom", message: errorMessageForCode(result.code, "zh-CN") ?? "自定义代码格式无效。" });
+  }),
+  footerCode: z.string().trim().max(20_000, "页脚代码不能超过 20,000 个字符。").superRefine((value, ctx) => {
+    if (!value) return;
+    const result = validateCustomCode(value, "footer");
+    if (!result.ok) ctx.addIssue({ code: "custom", message: errorMessageForCode(result.code, "zh-CN") ?? "自定义代码格式无效。" });
+  }),
   registrationEnabled: z.boolean(),
 }));
 

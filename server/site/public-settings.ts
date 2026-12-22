@@ -4,6 +4,7 @@ import { createDrizzleDb } from "@/database/drizzle";
 import { SITE_TRANSLATION_FIELDS, readContentTranslations } from "@/lib/content-translations";
 import { buildLocalizedOptionalText, buildLocalizedText, type LocalizedNullableText, type LocalizedText } from "@/lib/i18n/localized-text";
 import { BASE_CURRENCY, isCurrencyCode, isValidExchangeRate, type CurrencyCode } from "@/lib/money";
+import { sanitizeCustomCodeForInjection } from "@/lib/validators/custom-code";
 
 export { SITE_TRANSLATION_FIELDS };
 
@@ -23,10 +24,16 @@ export type PublicSiteSettings = {
   currency: CurrencyCode;
 };
 
+export type SiteCustomCode = {
+  headCode: string;
+  footerCode: string;
+};
+
 type SiteSettingRecord = typeof siteSetting.$inferSelect;
 
 type CacheEntry = {
   value: SiteSettingRecord;
+  customCode: SiteCustomCode;
   expiresAt: number;
 };
 
@@ -68,12 +75,27 @@ async function querySettings(database: D1Database) {
   return record ?? defaultSettings;
 }
 
+export function toSiteCustomCode(record: Pick<SiteSettingRecord, "headCode" | "footerCode">): SiteCustomCode {
+  return {
+    headCode: sanitizeCustomCodeForInjection(record.headCode, "head"),
+    footerCode: sanitizeCustomCodeForInjection(record.footerCode, "footer"),
+  };
+}
+
 export async function getSiteSettings(database: D1Database) {
   if (settingsCache && settingsCache.expiresAt > Date.now()) return settingsCache.value;
 
   const value = await querySettings(database);
-  settingsCache = { value, expiresAt: Date.now() + CACHE_TTL_MS };
+  settingsCache = { value, customCode: toSiteCustomCode(value), expiresAt: Date.now() + CACHE_TTL_MS };
   return value;
+}
+
+export async function getSiteCustomCode(database: D1Database): Promise<SiteCustomCode> {
+  if (settingsCache && settingsCache.expiresAt > Date.now()) return settingsCache.customCode;
+
+  const value = await getSiteSettings(database);
+  if (settingsCache && settingsCache.value === value) return settingsCache.customCode;
+  return toSiteCustomCode(value);
 }
 
 export function invalidateSiteSettings(_database?: D1Database) {
