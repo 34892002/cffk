@@ -180,6 +180,12 @@ export const adminPages = {
     pageTitle: "定时任务",
     description: "由 Cloudflare Cron 自动执行，这里只记录 Cron 异常；系统最多保留最近 1,000 条异常记录。",
   },
+  dataMigration: {
+    title: "数据迁移",
+    path: "/system/migration",
+    pageTitle: "数据迁移",
+    description: "导出或导入分类、商品与优惠券 JSON 迁移包，并查看 Cloudflare D1 全库备份指引。",
+  },
 } as const satisfies Record<string, AdminPageMeta>;
 
 export const adminNavigation = {
@@ -207,7 +213,7 @@ export const adminNavigation = {
   },
   system: {
     title: "系统配置",
-    items: [adminPages.payments, adminPages.media, adminPages.settings, adminPages.security, adminPages.tasks],
+    items: [adminPages.payments, adminPages.media, adminPages.settings, adminPages.security, adminPages.tasks, adminPages.dataMigration],
   },
 
 } as const satisfies Record<string, AdminPageMeta | AdminNavigationGroup>;

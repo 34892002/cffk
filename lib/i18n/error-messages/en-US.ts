@@ -292,6 +292,18 @@ export const enUSErrorMessages: Record<string, string> = {
   ADDRESS_LIMIT_EXCEEDED: "Each account can save up to 10 addresses.",
   ADDRESS_CREATE_FAILED: "The address could not be created. Please try again later.",
 
+  MIGRATION_SCOPE_REQUIRED: "Select at least one data type to export.",
+  MIGRATION_NOTHING_TO_EXPORT: "There is no data to export for the selected options.",
+  MIGRATION_FILE_TOO_LARGE: "The migration file cannot exceed 5 MiB.",
+  MIGRATION_JSON_INVALID: "Could not parse the migration file. Upload a valid JSON file.",
+  MIGRATION_FORMAT_UNSUPPORTED: "Unsupported migration file format or version. Use a JSON package exported by CFFK.",
+  MIGRATION_EMPTY_PAYLOAD: "The migration file contains no categories, products, or discount codes to import.",
+  MIGRATION_ITEM_LIMIT_EXCEEDED: "The migration file exceeds the single-import item limit. Split the data into smaller batches.",
+  MIGRATION_CONFLICT_MODE_INVALID: "Invalid conflict strategy. Choose skip or overwrite.",
+  MIGRATION_DATA_INVALID: "Migration data validation failed. Check category, product, and discount code fields.",
+  MIGRATION_DUPLICATE_KEY: "The migration file contains duplicate category slugs, product slugs, or discount codes.",
+  MIGRATION_CATEGORY_HIERARCHY_INVALID: "Invalid category hierarchy in the migration file. Only two levels are supported and categories cannot be nested under default.",
+
   REQUEST_FAILED: "The action could not be completed right now. Please try again later.",
   INTERNAL_ERROR: "The action could not be completed right now. Please try again later.",
 };

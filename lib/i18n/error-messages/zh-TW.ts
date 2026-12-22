@@ -292,6 +292,18 @@ export const zhTWErrorMessages: Record<string, string> = {
   ADDRESS_LIMIT_EXCEEDED: "每個帳戶最多可儲存 10 筆地址。",
   ADDRESS_CREATE_FAILED: "地址建立失敗，請稍後再試。",
 
+  MIGRATION_SCOPE_REQUIRED: "請至少選擇一項需要匯出的資料。",
+  MIGRATION_NOTHING_TO_EXPORT: "所選匯出項目暫無可匯出資料。",
+  MIGRATION_FILE_TOO_LARGE: "遷移檔案大小不能超過 5 MiB。",
+  MIGRATION_JSON_INVALID: "無法解析遷移檔案，請確認上傳的是有效的 JSON 檔案。",
+  MIGRATION_FORMAT_UNSUPPORTED: "不支援該遷移檔案格式或版本，請使用 CFFK 匯出的 JSON 遷移包。",
+  MIGRATION_EMPTY_PAYLOAD: "遷移檔案中不包含任何可匯入的分類、商品或優惠券資料。",
+  MIGRATION_ITEM_LIMIT_EXCEEDED: "遷移檔案中的資料筆數超出單次匯入上限，請分批遷移。",
+  MIGRATION_CONFLICT_MODE_INVALID: "衝突處理方式無效，請選擇略過或覆蓋。",
+  MIGRATION_DATA_INVALID: "遷移檔案內容驗證未通過，請檢查分類、商品或優惠券欄位格式。",
+  MIGRATION_DUPLICATE_KEY: "遷移檔案中存在重複的分類 Slug、商品 Slug 或優惠券代碼。",
+  MIGRATION_CATEGORY_HIERARCHY_INVALID: "遷移檔案中的分類層級無效，僅支援兩級分類且不能掛載到預設分類。",
+
   REQUEST_FAILED: "操作暫時無法完成，請稍後再試。",
   INTERNAL_ERROR: "操作暫時無法完成，請稍後再試。",
 };

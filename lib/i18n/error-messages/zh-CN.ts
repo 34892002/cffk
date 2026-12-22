@@ -292,6 +292,18 @@ export const zhCNErrorMessages: Record<string, string> = {
   ADDRESS_LIMIT_EXCEEDED: "每个账户最多保存 10 条地址。",
   ADDRESS_CREATE_FAILED: "地址创建失败，请稍后重试。",
 
+  MIGRATION_SCOPE_REQUIRED: "请至少选择一项需要导出的数据。",
+  MIGRATION_NOTHING_TO_EXPORT: "所选导出项暂无可导出数据。",
+  MIGRATION_FILE_TOO_LARGE: "迁移文件大小不能超过 5 MiB。",
+  MIGRATION_JSON_INVALID: "无法解析迁移文件，请确认上传的是有效的 JSON 文件。",
+  MIGRATION_FORMAT_UNSUPPORTED: "不支持该迁移文件格式或版本，请使用 CFFK 导出的 JSON 迁移包。",
+  MIGRATION_EMPTY_PAYLOAD: "迁移文件中不包含任何可导入的分类、商品或优惠券数据。",
+  MIGRATION_ITEM_LIMIT_EXCEEDED: "迁移文件中的数据条数超出单次导入上限，请分批迁移。",
+  MIGRATION_CONFLICT_MODE_INVALID: "冲突处理方式无效，请选择跳过或覆盖。",
+  MIGRATION_DATA_INVALID: "迁移文件内容校验未通过，请检查分类、商品或优惠券字段格式。",
+  MIGRATION_DUPLICATE_KEY: "迁移文件中存在重复的分类 Slug、商品 Slug 或优惠券代码。",
+  MIGRATION_CATEGORY_HIERARCHY_INVALID: "迁移文件中的分类层级无效，仅支持两级分类且不能挂载到默认分类。",
+
   REQUEST_FAILED: "操作暂时无法完成，请稍后再试。",
   INTERNAL_ERROR: "操作暂时无法完成，请稍后再试。",
 };
