@@ -1,5 +1,6 @@
 // @ts-expect-error Tests run with Bun, while this project intentionally omits Bun's global type package.
 import { afterEach, describe, expect, test } from "bun:test";
+import { hashPassword } from "better-auth/crypto";
 import { provideTelefuncContext } from "telefunc";
 
 import { AppError } from "../../lib/app-error.ts";
@@ -538,8 +539,32 @@ describe("migration compatibility for new merchandising fields", () => {
       ],
     });
 
+    const now = Date.now();
+    const password = "AdminPassword!123";
+    const passwordHash = await hashPassword(password);
+    source.sqlite.query(
+      "INSERT OR IGNORE INTO user (id, name, email, emailVerified, twoFactorEnabled, createdAt, updatedAt) VALUES ('root', 'Root', 'root@example.com', 1, 0, ?, ?)",
+    ).run(now, now);
+    source.sqlite.query(
+      "INSERT OR REPLACE INTO account (id, accountId, providerId, userId, password, createdAt, updatedAt) VALUES ('acc-root', 'root', 'credential', 'root', ?, ?, ?)",
+    ).run(passwordHash, now, now);
+
     provideTelefuncContext({ env: { DB: source.database }, user: { id: "root" }, isAdmin: true });
-    const exported = await onExportMigrationData({ categories: true, products: true, discountCodes: false });
+    const exported = await onExportMigrationData({
+      scopes: {
+        siteSettings: false,
+        templatesAndPolicies: false,
+        categories: true,
+        products: true,
+        discountCodes: false,
+        paymentProviders: false,
+        pushChannels: false,
+        s3Config: false,
+        suppliers: false,
+        cards: false,
+      },
+      password,
+    });
 
     provideTelefuncContext({ env: { DB: target.database }, user: { id: "root" }, isAdmin: true });
     await onImportMigrationData({ json: exported.json, conflictMode: "skip" });

@@ -184,7 +184,7 @@ export const adminPages = {
     title: "数据迁移",
     path: "/system/migration",
     pageTitle: "数据迁移",
-    description: "导出或导入分类、商品与优惠券 JSON 迁移包，并查看 Cloudflare D1 全库备份指引。",
+    description: "导出或导入站点配置、商品目录、支付与推送配置、供应商及未售卡密 JSON 迁移包，并查看 Cloudflare D1 全库备份指引。",
   },
 } as const satisfies Record<string, AdminPageMeta>;
 

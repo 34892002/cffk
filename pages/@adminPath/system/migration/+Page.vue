@@ -20,7 +20,7 @@
     <Card>
       <CardHeader>
         <CardTitle>数据迁移</CardTitle>
-        <CardDescription>使用结构化 JSON 迁移包跨站迁移分类、本地商品（含规格 SKU）与优惠券。迁移包不包含密钥、卡密、订单、用户或日志。</CardDescription>
+        <CardDescription>使用结构化 JSON 迁移包跨站迁移站点配置、商品目录、支付与推送配置、供应商及未售卡密。每次导出均需验证当前管理员登录密码；迁移包不包含订单、已售卡密、用户或日志。</CardDescription>
       </CardHeader>
       <CardContent>
         <Tabs v-model="activeTab" class="flex flex-col gap-6">
@@ -29,41 +29,62 @@
             <TabsTrigger value="import">导入 JSON</TabsTrigger>
           </TabsList>
 
-          <TabsContent value="export" class="flex flex-col gap-5">
-            <FieldSet class="gap-4">
-              <div class="flex flex-wrap items-center justify-between gap-3">
-                <FieldLegend>选择导出内容</FieldLegend>
-                <span class="text-xs text-muted-foreground">已选 {{ selectedScopeCount }} / 3 项，共 {{ selectedTotalCount }} 条记录</span>
-              </div>
+          <TabsContent value="export" class="flex flex-col gap-6">
+            <label
+              for="export-scope-all"
+              class="flex cursor-pointer items-center justify-between gap-3 rounded-lg border bg-muted/30 px-4 py-3 transition-colors hover:bg-muted/50"
+            >
+              <span class="flex items-center gap-3">
+                <Checkbox
+                  id="export-scope-all"
+                  :model-value="selectAllState"
+                  :disabled="exporting"
+                  @update:model-value="toggleSelectAll"
+                />
+                <span class="text-sm font-medium">全选以上全部</span>
+              </span>
+              <span class="text-xs text-muted-foreground">已选 {{ selectedScopeCount }} / {{ selectableScopeKeys.length }} 项</span>
+            </label>
 
-              <label
-                for="export-scope-all"
-                class="flex cursor-pointer items-center justify-between gap-3 rounded-lg border bg-muted/30 px-4 py-3 transition-colors hover:bg-muted/50"
-              >
-                <span class="flex items-center gap-3">
-                  <Checkbox
-                    id="export-scope-all"
-                    :model-value="selectAllState"
-                    :disabled="exporting"
-                    @update:model-value="toggleSelectAll"
-                  />
-                  <span class="text-sm font-medium">全选以上全部</span>
-                </span>
-                <Badge variant="outline">{{ totalExportableCount }} 条</Badge>
-              </label>
-
+            <FieldSet class="gap-3">
+              <FieldLegend>基础配置与商品数据</FieldLegend>
               <div class="grid gap-3">
+                <label
+                  for="export-scope-site"
+                  class="flex cursor-pointer items-start justify-between gap-4 rounded-lg border px-4 py-3.5 transition-colors hover:bg-muted/40"
+                >
+                  <span class="flex items-start gap-3">
+                    <Checkbox id="export-scope-site" v-model="exportScopes.siteSettings" class="mt-0.5" :disabled="exporting" />
+                    <span class="flex flex-col gap-1">
+                      <span class="text-sm font-medium">站点配置</span>
+                      <span class="text-xs text-muted-foreground">包含站点名称、地址、Logo、公告、多语言译文、时区、币种汇率及自定义代码。</span>
+                    </span>
+                  </span>
+                  <Badge variant="secondary" class="shrink-0 tabular-nums">{{ summary ? (summary.siteSettings ? "已配置" : "未配置") : "-" }}</Badge>
+                </label>
+
+                <label
+                  for="export-scope-templates"
+                  class="flex cursor-pointer items-start justify-between gap-4 rounded-lg border px-4 py-3.5 transition-colors hover:bg-muted/40"
+                >
+                  <span class="flex items-start gap-3">
+                    <Checkbox id="export-scope-templates" v-model="exportScopes.templatesAndPolicies" class="mt-0.5" :disabled="exporting" />
+                    <span class="flex flex-col gap-1">
+                      <span class="text-sm font-medium">消息模板与推送策略</span>
+                      <span class="text-xs text-muted-foreground">包含全部内置消息模板（含多语言与格式）及客户/管理员推送策略，不含密钥。</span>
+                    </span>
+                  </span>
+                  <Badge variant="secondary" class="shrink-0 tabular-nums">
+                    {{ summary ? `${summary.emailTemplates} 模板 / ${summary.pushPolicies} 策略` : "-" }}
+                  </Badge>
+                </label>
+
                 <label
                   for="export-scope-categories"
                   class="flex cursor-pointer items-start justify-between gap-4 rounded-lg border px-4 py-3.5 transition-colors hover:bg-muted/40"
                 >
                   <span class="flex items-start gap-3">
-                    <Checkbox
-                      id="export-scope-categories"
-                      v-model="exportScopes.categories"
-                      class="mt-0.5"
-                      :disabled="exporting"
-                    />
+                    <Checkbox id="export-scope-categories" v-model="exportScopes.categories" class="mt-0.5" :disabled="exporting" />
                     <span class="flex flex-col gap-1">
                       <span class="text-sm font-medium">分类</span>
                       <span class="text-xs text-muted-foreground">包含两级分类结构、排序、状态、推荐标记与多语言译文（不含系统内置默认分类）。</span>
@@ -77,15 +98,10 @@
                   class="flex cursor-pointer items-start justify-between gap-4 rounded-lg border px-4 py-3.5 transition-colors hover:bg-muted/40"
                 >
                   <span class="flex items-start gap-3">
-                    <Checkbox
-                      id="export-scope-products"
-                      v-model="exportScopes.products"
-                      class="mt-0.5"
-                      :disabled="exporting"
-                    />
+                    <Checkbox id="export-scope-products" v-model="exportScopes.products" class="mt-0.5" :disabled="exporting" />
                     <span class="flex flex-col gap-1">
                       <span class="text-sm font-medium">商品与规格 SKU</span>
-                      <span class="text-xs text-muted-foreground">包含本地商品信息、富文本详情、自定义表单、多语言译文及规格价格；不含支付渠道绑定、卡密库存与供应商商品。</span>
+                      <span class="text-xs text-muted-foreground">包含本地商品信息、富文本详情、自定义表单、多语言译文、规格价格及支付渠道关联；不含供应商商品。</span>
                       <span v-if="summary && summary.supplierProductsExcluded > 0" class="text-xs text-orange-600 dark:text-orange-400">
                         另有 {{ summary.supplierProductsExcluded }} 个供应商商品不参与迁移，请在新站通过供应商目录重新导入。
                       </span>
@@ -101,12 +117,7 @@
                   class="flex cursor-pointer items-start justify-between gap-4 rounded-lg border px-4 py-3.5 transition-colors hover:bg-muted/40"
                 >
                   <span class="flex items-start gap-3">
-                    <Checkbox
-                      id="export-scope-discounts"
-                      v-model="exportScopes.discountCodes"
-                      class="mt-0.5"
-                      :disabled="exporting"
-                    />
+                    <Checkbox id="export-scope-discounts" v-model="exportScopes.discountCodes" class="mt-0.5" :disabled="exporting" />
                     <span class="flex flex-col gap-1">
                       <span class="text-sm font-medium">优惠券</span>
                       <span class="text-xs text-muted-foreground">包含优惠码、折扣规则、使用门槛、有效期及适用商品关联（按商品 Slug 映射，不含已使用次数）。</span>
@@ -115,13 +126,119 @@
                   <Badge variant="secondary" class="shrink-0 tabular-nums">{{ summary ? `${summary.discountCodes} 条` : "-" }}</Badge>
                 </label>
               </div>
+            </FieldSet>
 
-              <FieldDescription v-if="dependencyHint">{{ dependencyHint }}</FieldDescription>
+            <Separator />
+
+            <FieldSet class="gap-3">
+              <div class="flex flex-wrap items-center gap-2">
+                <FieldLegend>敏感配置与库存资产</FieldLegend>
+                <Badge variant="outline" class="border-orange-500/30 bg-orange-500/10 text-orange-600 dark:text-orange-400">含明文密钥或卡密</Badge>
+              </div>
+              <div class="grid gap-3">
+                <label
+                  for="export-scope-payments"
+                  class="flex cursor-pointer items-start justify-between gap-4 rounded-lg border px-4 py-3.5 transition-colors hover:bg-muted/40"
+                >
+                  <span class="flex items-start gap-3">
+                    <Checkbox id="export-scope-payments" v-model="exportScopes.paymentProviders" class="mt-0.5" :disabled="exporting" />
+                    <span class="flex flex-col gap-1">
+                      <span class="flex flex-wrap items-center gap-2">
+                        <span class="text-sm font-medium">支付渠道配置</span>
+                        <Badge variant="outline" class="border-orange-500/30 bg-orange-500/10 text-orange-600 dark:text-orange-400">含密钥</Badge>
+                      </span>
+                      <span class="text-xs text-muted-foreground">包含支付宝、易支付、Stripe、BEpusdt、HashPay、PerPay 等实例参数与私钥；导入时自动按新站地址重算回调路径。</span>
+                    </span>
+                  </span>
+                  <Badge variant="secondary" class="shrink-0 tabular-nums">{{ summary ? `${summary.paymentProviders} 个` : "-" }}</Badge>
+                </label>
+
+                <label
+                  for="export-scope-push-channels"
+                  class="flex cursor-pointer items-start justify-between gap-4 rounded-lg border px-4 py-3.5 transition-colors hover:bg-muted/40"
+                >
+                  <span class="flex items-start gap-3">
+                    <Checkbox id="export-scope-push-channels" v-model="exportScopes.pushChannels" class="mt-0.5" :disabled="exporting" />
+                    <span class="flex flex-col gap-1">
+                      <span class="flex flex-wrap items-center gap-2">
+                        <span class="text-sm font-medium">推送通道配置（邮件 / 微信 / Telegram）</span>
+                        <Badge variant="outline" class="border-orange-500/30 bg-orange-500/10 text-orange-600 dark:text-orange-400">含密钥</Badge>
+                      </span>
+                      <span class="text-xs text-muted-foreground">包含已配置的 SMTP 密码、API Key、微信三方请求配置及 Telegram Bot Token；自动跳过未配置的默认占位行。</span>
+                    </span>
+                  </span>
+                  <Badge variant="secondary" class="shrink-0 tabular-nums">{{ summary ? `${summary.pushChannels} 个` : "-" }}</Badge>
+                </label>
+
+                <label
+                  for="export-scope-s3"
+                  class="flex cursor-pointer items-start justify-between gap-4 rounded-lg border px-4 py-3.5 transition-colors hover:bg-muted/40"
+                >
+                  <span class="flex items-start gap-3">
+                    <Checkbox id="export-scope-s3" v-model="exportScopes.s3Config" class="mt-0.5" :disabled="exporting" />
+                    <span class="flex flex-col gap-1">
+                      <span class="flex flex-wrap items-center gap-2">
+                        <span class="text-sm font-medium">S3 媒体存储配置</span>
+                        <Badge variant="outline" class="border-orange-500/30 bg-orange-500/10 text-orange-600 dark:text-orange-400">含密钥</Badge>
+                      </span>
+                      <span class="text-xs text-muted-foreground">包含存储端点、存储桶、区域及 Access Key / Secret Key；不含存储桶内的图片文件本体与媒体库索引记录。</span>
+                    </span>
+                  </span>
+                  <Badge variant="secondary" class="shrink-0 tabular-nums">{{ summary ? (summary.s3Config ? "已配置" : "未配置") : "-" }}</Badge>
+                </label>
+
+                <label
+                  for="export-scope-suppliers"
+                  class="flex cursor-pointer items-start justify-between gap-4 rounded-lg border px-4 py-3.5 transition-colors hover:bg-muted/40"
+                >
+                  <span class="flex items-start gap-3">
+                    <Checkbox id="export-scope-suppliers" v-model="exportScopes.suppliers" class="mt-0.5" :disabled="exporting" />
+                    <span class="flex flex-col gap-1">
+                      <span class="flex flex-wrap items-center gap-2">
+                        <span class="text-sm font-medium">供应商账号与同步设置</span>
+                        <Badge variant="outline" class="border-orange-500/30 bg-orange-500/10 text-orange-600 dark:text-orange-400">含密钥</Badge>
+                      </span>
+                      <span class="text-xs text-muted-foreground">包含 ACG 与独角数卡 Next 上游账号凭据及定时同步设置；不含上游余额快照、商品绑定与采购订单。</span>
+                    </span>
+                  </span>
+                  <Badge variant="secondary" class="shrink-0 tabular-nums">
+                    {{ summary ? `${summary.supplierAccounts} 账号${summary.supplierSyncSettings ? " + 同步" : ""}` : "-" }}
+                  </Badge>
+                </label>
+
+                <label
+                  for="export-scope-cards"
+                  class="flex items-start justify-between gap-4 rounded-lg border px-4 py-3.5 transition-colors"
+                  :class="cardsOverLimit ? 'cursor-not-allowed opacity-70' : 'cursor-pointer hover:bg-muted/40'"
+                >
+                  <span class="flex items-start gap-3">
+                    <Checkbox
+                      id="export-scope-cards"
+                      v-model="exportScopes.cards"
+                      class="mt-0.5"
+                      :disabled="exporting || cardsOverLimit"
+                    />
+                    <span class="flex flex-col gap-1">
+                      <span class="flex flex-wrap items-center gap-2">
+                        <span class="text-sm font-medium">未售卡密库存</span>
+                        <Badge variant="outline" class="border-orange-500/30 bg-orange-500/10 text-orange-600 dark:text-orange-400">含明文卡密</Badge>
+                      </span>
+                      <span class="text-xs text-muted-foreground">仅导出本地自动发卡商品的未售卡密（单次上限 10,000 条），按商品 Slug + 规格名称映射并在导入时自动去重。</span>
+                      <span v-if="cardsOverLimit" class="text-xs text-orange-600 dark:text-orange-400">
+                        当前未售卡密超过 10,000 条，无法通过后台直接导出；请使用下方 Cloudflare D1 官方工具备份。
+                      </span>
+                    </span>
+                  </span>
+                  <Badge variant="secondary" class="shrink-0 tabular-nums">{{ summary ? `${summary.cards} 条` : "-" }}</Badge>
+                </label>
+              </div>
+
+              <FieldDescription v-if="dependencyHints.length > 0">{{ dependencyHints.join(" ") }}</FieldDescription>
             </FieldSet>
 
             <div class="flex flex-wrap items-center justify-between gap-3">
-              <p class="text-xs text-muted-foreground">导出文件以 Slug 和优惠码关联记录，不含自增 ID；媒体图片仅导出地址，若使用站内媒体库需复用相同 S3 存储或重新上传。</p>
-              <Button :disabled="exportDisabled" @click="handleExport">
+              <p class="text-xs text-muted-foreground">点击导出后需输入当前管理员登录密码验证身份。导出的 JSON 文件请妥善保管，迁移完成后建议及时删除本地副本。</p>
+              <Button :disabled="exportDisabled" @click="openPasswordDialog">
                 <DownloadIcon data-icon="inline-start" />
                 {{ exporting ? "导出中..." : "导出 JSON 文件" }}
               </Button>
@@ -153,7 +270,7 @@
             >
               <UploadIcon class="size-8 text-primary" :class="{ 'opacity-50': importing || previewing }" :stroke-width="1.5" />
               <p class="text-sm font-medium" :class="{ 'opacity-50': importing || previewing }">点击或拖拽上传 CFFK 导出的 JSON 迁移文件</p>
-              <p class="text-xs text-muted-foreground">仅支持 .json 文件，大小不超过 5 MiB；上传后将自动执行预检预览。</p>
+              <p class="text-xs text-muted-foreground">仅支持 .json 文件，大小不超过 10 MiB；上传后将自动执行预检预览。</p>
             </div>
 
             <div v-if="selectedFileName" class="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/20 px-4 py-3">
@@ -183,7 +300,7 @@
                   <RadioGroupItem id="conflict-mode-skip" value="skip" class="mt-0.5" />
                   <span class="flex flex-col gap-1">
                     <span class="text-sm font-medium">跳过已存在（推荐）</span>
-                    <span class="text-xs text-muted-foreground">目标站点已有相同 Slug 分类、商品或优惠码时保留原数据，仅新增缺失记录。</span>
+                    <span class="text-xs text-muted-foreground">目标站点已存在同键配置、分类、商品或优惠码时保留原数据，仅新增缺失记录。</span>
                   </span>
                 </label>
 
@@ -194,7 +311,7 @@
                   <RadioGroupItem id="conflict-mode-overwrite" value="overwrite" class="mt-0.5" />
                   <span class="flex flex-col gap-1">
                     <span class="text-sm font-medium">覆盖已存在</span>
-                    <span class="text-xs text-muted-foreground">更新已有记录内容；保留原有支付渠道绑定、优惠券已用次数及订单/卡密外键关联。</span>
+                    <span class="text-xs text-muted-foreground">更新已有记录内容；卡密始终自动去重且保留订单/卡密外键与优惠券已用次数。</span>
                   </span>
                 </label>
               </RadioGroup>
@@ -276,14 +393,14 @@
     <Card>
       <CardHeader>
         <CardTitle>全库备份指引（Cloudflare D1）</CardTitle>
-        <CardDescription>如需备份订单、卡密、用户、支付与推送配置等完整数据库内容，请使用 Cloudflare 官方工具。</CardDescription>
+        <CardDescription>如需备份历史订单、已售卡密、用户账户、媒体库索引、运行日志或超大规模卡密库存，请使用 Cloudflare 官方工具。</CardDescription>
       </CardHeader>
       <CardContent class="flex flex-col gap-5">
         <Alert class="border-orange-500/30 bg-orange-500/10 text-orange-600 dark:text-orange-400">
           <AlertTriangleIcon />
           <AlertTitle>后台无法导出全部数据库内容</AlertTitle>
           <AlertDescription class="text-orange-600 dark:text-orange-400">
-            因 Cloudflare Workers 免费版 CPU 性能与安全边界限制，管理后台仅支持导出与迁移分类、商品及优惠券数据，无法导出包含密钥、卡密、用户与历史订单的全部数据库内容。
+            因 Cloudflare Workers 免费版 CPU 性能与安全边界限制，管理后台仅支持导出配置、商品目录、供应商及上限 10,000 条未售卡密。历史订单、用户账号、媒体文件及日志等完整全库备份，请使用以下 Cloudflare 官方工具。
           </AlertDescription>
         </Alert>
 
@@ -345,6 +462,41 @@
       </CardContent>
     </Card>
 
+    <Dialog v-model:open="passwordDialogOpen">
+      <DialogContent class="max-w-md" @interact-outside="(event) => { if (exporting) event.preventDefault(); }" @escape-key-down="(event) => { if (exporting) event.preventDefault(); }">
+        <DialogHeader>
+          <DialogTitle>验证管理员密码</DialogTitle>
+          <DialogDescription>导出 JSON 迁移文件前，请输入当前管理员登录密码以确认操作。本次共选中 {{ selectedScopeCount }} 项数据。</DialogDescription>
+        </DialogHeader>
+        <form class="flex flex-col gap-4" novalidate @submit.prevent="confirmExport">
+          <Alert v-if="hasSensitiveSelection" class="border-orange-500/30 bg-orange-500/10 text-orange-600 dark:text-orange-400">
+            <AlertTriangleIcon />
+            <AlertTitle>导出内容包含敏感信息</AlertTitle>
+            <AlertDescription class="text-orange-600 dark:text-orange-400">
+              您勾选了支付私钥、推送/S3/供应商密钥或明文未售卡密。请勿将该文件公开分享或提交到代码仓库，迁移完成后建议及时删除。
+            </AlertDescription>
+          </Alert>
+          <Field>
+            <FieldLabel for="export-admin-password">当前管理员密码</FieldLabel>
+            <Input
+              id="export-admin-password"
+              v-model="exportPassword"
+              type="password"
+              autocomplete="current-password"
+              placeholder="请输入当前管理员登录密码"
+              :disabled="exporting"
+            />
+          </Field>
+          <DialogFooter>
+            <Button type="button" variant="outline" :disabled="exporting" @click="closePasswordDialog">取消</Button>
+            <Button type="submit" :disabled="exporting || !exportPassword">
+              {{ exporting ? "验证并导出中..." : "确认导出" }}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+
     <Dialog v-model:open="confirmDialogOpen">
       <DialogContent class="max-w-md" @interact-outside="(event) => { if (importing) event.preventDefault(); }" @escape-key-down="(event) => { if (importing) event.preventDefault(); }">
         <DialogHeader>
@@ -383,13 +535,23 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { FieldDescription, FieldLegend, FieldSet } from "@/components/ui/field";
+import { Field, FieldDescription, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { MAX_MIGRATION_JSON_BYTES, type MigrationConflictMode, type MigrationImportPreview, type MigrationImportResult, type MigrationSummary } from "@/lib/migration-schema";
+import {
+  MAX_MIGRATION_JSON_BYTES,
+  MIGRATION_MAX_ITEMS,
+  type MigrationConflictMode,
+  type MigrationImportPreview,
+  type MigrationImportResult,
+  type MigrationImportSummary,
+  type MigrationScopeSelection,
+  type MigrationSummary,
+} from "@/lib/migration-schema";
 import { formatDateInTimezone, useSiteTimezone } from "@/lib/site-timezone";
 import { runTelefunc, userErrorMessage } from "@/lib/telefunc-client";
 import { onExportMigrationData, onGetMigrationSummary, onImportMigrationData, onPreviewMigrationImport } from "@/server/migration/admin.telefunc";
@@ -401,12 +563,21 @@ const summary = ref<MigrationSummary | null>(null);
 const summaryLoading = ref(false);
 const loadError = ref<string | null>(null);
 
-const exportScopes = reactive({
+const exportScopes = reactive<MigrationScopeSelection>({
+  siteSettings: false,
+  templatesAndPolicies: false,
   categories: true,
   products: true,
   discountCodes: true,
+  paymentProviders: false,
+  pushChannels: false,
+  s3Config: false,
+  suppliers: false,
+  cards: false,
 });
 const exporting = ref(false);
+const passwordDialogOpen = ref(false);
+const exportPassword = ref("");
 
 const fileInput = ref<HTMLInputElement | null>(null);
 const dragging = ref(false);
@@ -426,49 +597,95 @@ const commands = {
   timeTravel: "npx wrangler d1 time-travel info cffk_db",
 } as const;
 
+const allScopeKeys: Array<keyof MigrationScopeSelection> = [
+  "siteSettings",
+  "templatesAndPolicies",
+  "categories",
+  "products",
+  "discountCodes",
+  "paymentProviders",
+  "pushChannels",
+  "s3Config",
+  "suppliers",
+  "cards",
+];
+
+const cardsOverLimit = computed(() => Boolean(summary.value && summary.value.cards > MIGRATION_MAX_ITEMS.cards));
+
+const selectableScopeKeys = computed(() =>
+  cardsOverLimit.value ? allScopeKeys.filter((key) => key !== "cards") : allScopeKeys,
+);
+
 const selectedScopeCount = computed(() =>
-  Number(exportScopes.categories) + Number(exportScopes.products) + Number(exportScopes.discountCodes),
+  selectableScopeKeys.value.filter((key) => exportScopes[key]).length,
 );
 
 const selectAllState = computed<boolean | "indeterminate">(() => {
-  if (selectedScopeCount.value === 3) return true;
+  if (selectedScopeCount.value === selectableScopeKeys.value.length && selectableScopeKeys.value.length > 0) return true;
   if (selectedScopeCount.value === 0) return false;
   return "indeterminate";
 });
 
-const totalExportableCount = computed(() => {
-  if (!summary.value) return 0;
-  return summary.value.categories + summary.value.products + summary.value.discountCodes;
-});
+const hasSensitiveSelection = computed(() =>
+  exportScopes.paymentProviders
+  || exportScopes.pushChannels
+  || exportScopes.s3Config
+  || exportScopes.suppliers
+  || exportScopes.cards,
+);
 
 const selectedTotalCount = computed(() => {
   if (!summary.value) return 0;
-  return (exportScopes.categories ? summary.value.categories : 0)
+  return (exportScopes.siteSettings ? summary.value.siteSettings : 0)
+    + (exportScopes.templatesAndPolicies ? summary.value.emailTemplates + summary.value.pushPolicies : 0)
+    + (exportScopes.categories ? summary.value.categories : 0)
     + (exportScopes.products ? summary.value.products : 0)
-    + (exportScopes.discountCodes ? summary.value.discountCodes : 0);
+    + (exportScopes.discountCodes ? summary.value.discountCodes : 0)
+    + (exportScopes.paymentProviders ? summary.value.paymentProviders : 0)
+    + (exportScopes.pushChannels ? summary.value.pushChannels : 0)
+    + (exportScopes.s3Config ? summary.value.s3Config : 0)
+    + (exportScopes.suppliers ? summary.value.supplierAccounts + summary.value.supplierSyncSettings : 0)
+    + (exportScopes.cards ? summary.value.cards : 0);
 });
 
-const dependencyHint = computed(() => {
+const dependencyHints = computed(() => {
+  const hints: string[] = [];
   if (exportScopes.products && !exportScopes.categories) {
-    return "提示：未同时勾选「分类」，迁移到新站后若分类 Slug 不存在，商品会自动归入默认分类。";
+    hints.push("未同时勾选「分类」，目标站分类 Slug 不存在时商品将自动归入默认分类。");
+  }
+  if (exportScopes.cards && !exportScopes.products) {
+    hints.push("未同时勾选「商品与规格 SKU」，目标站缺少对应本地自动发卡规格时卡密将被跳过。");
   }
   if (exportScopes.discountCodes && !exportScopes.products) {
-    return "提示：未同时勾选「商品」，指定了适用商品的优惠券在新站找不到对应商品 Slug 时会被跳过。";
+    hints.push("未同时勾选「商品与规格 SKU」，指定了适用商品的优惠券在目标站找不到商品 Slug 时将被跳过。");
   }
-  return "";
+  return hints;
 });
 
 const exportDisabled = computed(() =>
   exporting.value || summaryLoading.value || selectedScopeCount.value === 0 || selectedTotalCount.value === 0,
 );
 
+const previewFieldMeta: Array<{ key: keyof MigrationImportSummary; label: string }> = [
+  { key: "siteSettings", label: "站点配置" },
+  { key: "emailTemplates", label: "消息模板" },
+  { key: "pushPolicies", label: "推送策略" },
+  { key: "paymentProviders", label: "支付渠道" },
+  { key: "pushChannels", label: "推送通道" },
+  { key: "s3Config", label: "S3 存储配置" },
+  { key: "supplierAccounts", label: "供应商账号" },
+  { key: "supplierSyncSettings", label: "供应商同步设置" },
+  { key: "categories", label: "分类" },
+  { key: "products", label: "商品与规格" },
+  { key: "cards", label: "未售卡密" },
+  { key: "discountCodes", label: "优惠券" },
+];
+
 const previewRows = computed(() => {
   if (!preview.value) return [];
-  return [
-    { key: "categories", label: "分类", counts: preview.value.summary.categories },
-    { key: "products", label: "商品与规格", counts: preview.value.summary.products },
-    { key: "discountCodes", label: "优惠券", counts: preview.value.summary.discountCodes },
-  ];
+  return previewFieldMeta
+    .map((item) => ({ key: item.key, label: item.label, counts: preview.value!.summary[item.key] }))
+    .filter((row) => row.counts.total > 0);
 });
 
 const totalPreviewCreate = computed(() => preview.value ? countTotal(preview.value, "create") : 0);
@@ -476,7 +693,7 @@ const totalPreviewUpdate = computed(() => preview.value ? countTotal(preview.val
 const totalPreviewSkip = computed(() => preview.value ? countTotal(preview.value, "skip") : 0);
 
 function countTotal(result: MigrationImportPreview, field: "create" | "update" | "skip") {
-  return result.summary.categories[field] + result.summary.products[field] + result.summary.discountCodes[field];
+  return Object.values(result.summary).reduce((sum, counts) => sum + counts[field], 0);
 }
 
 function conflictModeLabel(mode: MigrationConflictMode) {
@@ -485,9 +702,13 @@ function conflictModeLabel(mode: MigrationConflictMode) {
 
 function toggleSelectAll(value: boolean | "indeterminate") {
   const checked = value === true;
-  exportScopes.categories = checked;
-  exportScopes.products = checked;
-  exportScopes.discountCodes = checked;
+  for (const key of allScopeKeys) {
+    if (key === "cards" && cardsOverLimit.value) {
+      exportScopes.cards = false;
+      continue;
+    }
+    exportScopes[key] = checked;
+  }
 }
 
 function formatFileSize(bytes: number) {
@@ -507,7 +728,11 @@ async function loadSummary() {
   summaryLoading.value = true;
   loadError.value = null;
   try {
-    summary.value = await runTelefunc(() => onGetMigrationSummary(), { notifyError: false });
+    const next = await runTelefunc(() => onGetMigrationSummary(), { notifyError: false });
+    summary.value = next;
+    if (next.cards > MIGRATION_MAX_ITEMS.cards) {
+      exportScopes.cards = false;
+    }
   } catch (cause) {
     loadError.value = userErrorMessage(cause);
   } finally {
@@ -515,17 +740,42 @@ async function loadSummary() {
   }
 }
 
-async function handleExport() {
+function openPasswordDialog() {
+  if (exportDisabled.value) return;
+  exportPassword.value = "";
+  passwordDialogOpen.value = true;
+}
+
+function closePasswordDialog() {
+  if (exporting.value) return;
+  passwordDialogOpen.value = false;
+  exportPassword.value = "";
+}
+
+async function confirmExport() {
+  if (!exportPassword.value || exporting.value) return;
   exporting.value = true;
   try {
     const result = await runTelefunc(
       () => onExportMigrationData({
-        categories: exportScopes.categories,
-        products: exportScopes.products,
-        discountCodes: exportScopes.discountCodes,
+        scopes: {
+          siteSettings: exportScopes.siteSettings,
+          templatesAndPolicies: exportScopes.templatesAndPolicies,
+          categories: exportScopes.categories,
+          products: exportScopes.products,
+          discountCodes: exportScopes.discountCodes,
+          paymentProviders: exportScopes.paymentProviders,
+          pushChannels: exportScopes.pushChannels,
+          s3Config: exportScopes.s3Config,
+          suppliers: exportScopes.suppliers,
+          cards: exportScopes.cards,
+        },
+        password: exportPassword.value,
       }),
       { successMessage: "JSON 迁移包已导出。" },
     );
+    exportPassword.value = "";
+    passwordDialogOpen.value = false;
     const blob = new Blob([result.json], { type: "application/json;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
@@ -534,7 +784,7 @@ async function handleExport() {
     anchor.click();
     URL.revokeObjectURL(url);
   } catch {
-    // runTelefunc 已显示脱敏后的错误提示。
+    // runTelefunc 已显示脱敏后的错误提示；保留弹窗便于重试密码。
   } finally {
     exporting.value = false;
   }
@@ -563,7 +813,7 @@ async function handleSelectedFile(file: File) {
     return;
   }
   if (file.size > MAX_MIGRATION_JSON_BYTES) {
-    toast.error("迁移文件大小不能超过 5 MiB。");
+    toast.error("迁移文件大小不能超过 10 MiB。");
     return;
   }
 
