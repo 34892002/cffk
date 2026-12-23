@@ -82,14 +82,14 @@
             <div class="flex min-h-28 flex-col p-3">
               <h3 class="line-clamp-2 text-sm font-semibold tracking-normal">{{ productName(product) }}</h3>
               <p v-if="productSubtitle(product)" class="mt-1 line-clamp-1 text-xs text-muted-foreground">{{ productSubtitle(product) }}</p>
-              <div class="mt-auto flex items-end justify-between gap-2 pt-3">
-                <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+              <div class="mt-auto flex items-baseline justify-between gap-2 pt-3">
+                <div class="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs">
                   <span :class="stockClass(product)">{{ stockLabel(product) }}</span>
                   <span v-if="product.soldCount !== null" class="text-muted-foreground">{{ t(messages.storefront.soldCount, { count: product.soldCount }) }}</span>
                 </div>
                 <div class="flex shrink-0 items-baseline gap-1.5 tabular-nums">
                   <span v-if="hasOriginalPrice(product)" class="text-xs text-muted-foreground line-through">{{ product.originalPrice }}</span>
-                  <span class="text-lg font-semibold">{{ product.price }}<CurrencyHint /></span>
+                  <span class="text-lg font-semibold leading-none">{{ product.price }}<CurrencyHint /></span>
                 </div>
               </div>
             </div>
