@@ -859,4 +859,575 @@ describe("supplier order processing ownership", () => {
       tp: "text",
     });
   });
+
+  test("confirmOrderPayment schedules paid supplier fulfillment in background while keeping zero-amount orders synchronous", async () => {
+    const context = createTestDatabase();
+    databases.push(context);
+    const now = Date.now();
+    seedProduct(context.sqlite, {
+      productId: 1,
+      name: "Supplier product",
+      slug: "supplier-product",
+      sku: {
+        id: 1,
+        name: "SKU",
+        price: 500,
+        fulfillmentSource: "SUPPLIER",
+        deliveryType: "SUPPLIER",
+        fixedDeliveryContent: null,
+        maxBuy: 10,
+      },
+    });
+    context.sqlite.query(
+      "INSERT INTO supplierAccount (id, provider, baseUrl, normalizedApiOrigin, protocolVersion, name, credentialsJson, balanceMinor, balanceSyncedAt, reserveBalanceMinor, enabled, createdAt, updatedAt) VALUES ('account-1', 'acg', 'https://supplier.example', 'https://supplier.example', 'acg_v3.1.2_plus', 'ACG', ?, '10000', ?, '0', 1, ?, ?)",
+    ).run(JSON.stringify({ apiId: "api-id", appKey: "app-key" }), now, now, now);
+    context.sqlite.query(
+      "INSERT INTO supplierBinding (id, productSkuId, provider, normalizedApiOrigin, protocolVersion, upstreamProductId, upstreamSkuId, upstreamProductName, upstreamSkuName, referenceCostMinor, maxCostMinor, stockQuantity, remoteStatus, createdAt, updatedAt) VALUES (1, 1, 'acg', 'https://supplier.example', 'acg_v3.1.2_plus', 'CODE1', 'CODE1', 'Supplier product', 'SKU', '100', '200', 5, 'active', ?, ?)",
+    ).run(now, now);
+    context.sqlite.query(
+      "INSERT INTO `order` (id, orderNo, productId, productSkuId, productNameSnapshot, productSkuNameSnapshot, unitPrice, quantity, amount, contactType, paymentProvider, fulfillmentSourceSnapshot, deliveryTypeSnapshot, status, paymentStatus, deliveryStatus, createdAt, updatedAt) VALUES (1, 'ORDER-BG-1', 1, 1, 'Supplier product', 'SKU', 500, 1, 500, 'EMAIL', 'TEST', 'SUPPLIER', 'SUPPLIER', 'PENDING', 'UNPAID', 'NOT_DELIVERED', ?, ?)",
+    ).run(now, now);
+
+    let releaseUpstream!: () => void;
+    const upstreamGate = new Promise<void>((resolve) => { releaseUpstream = resolve; });
+    let tradeCalls = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(new Request(input, init).url).pathname;
+      if (path.endsWith("/commodity/item")) return Response.json({ code: 200, data: { code: "CODE1", name: "ACG SKU", price: "1.00", user_price: "1.00", stock: 5, status: 1, delivery_way: 1 } });
+      if (path.endsWith("/commodity/stock")) return Response.json({ code: 200, data: { stock: 5 } });
+      if (path.endsWith("/commodity/valuation")) return Response.json({ code: 200, data: { price: "1.00" } });
+      if (path.endsWith("/commodity/trade")) {
+        tradeCalls += 1;
+        await upstreamGate;
+        return Response.json({ code: 200, data: { tradeNo: "T-BG-1", secret: "CARD-BG-1", delivery_status: 1 } });
+      }
+      throw new Error(`unexpected path: ${path}`);
+    }) as unknown as typeof fetch;
+
+    const scheduled: Promise<unknown>[] = [];
+    const first = await confirmOrderPayment(context.database, 1, { scheduleBackground: (promise) => scheduled.push(promise) });
+    expect(first).toEqual({ outcome: "DELIVERY_PENDING" });
+    expect(scheduled).toHaveLength(1);
+    expect(context.sqlite.query("SELECT status, paymentStatus, deliveryStatus FROM `order` WHERE id = 1").get()).toEqual({
+      status: "PAID",
+      paymentStatus: "PAID",
+      deliveryStatus: "NOT_DELIVERED",
+    });
+
+    // Duplicate callback while first background task is in flight returns ALREADY_PAID without a second trade call.
+    const dup = await confirmOrderPayment(context.database, 1, { scheduleBackground: (promise) => scheduled.push(promise) });
+    expect(dup).toEqual({ outcome: "ALREADY_PAID" });
+
+    releaseUpstream();
+    await Promise.all(scheduled);
+    expect(tradeCalls).toBe(1);
+    expect(context.sqlite.query("SELECT deliveryStatus FROM `order` WHERE id = 1").get()).toEqual({ deliveryStatus: "DELIVERED" });
+    expect(context.sqlite.query("SELECT state, providerRequestNo FROM supplierOrder WHERE orderId = 1").get()).toEqual({
+      state: "supplied",
+      providerRequestNo: "cffk1o1",
+    });
+
+    // Zero-amount supplier order still executes synchronously and rolls back on failure even when scheduleBackground is supplied.
+    context.sqlite.query(
+      "INSERT INTO `order` (id, orderNo, productId, productSkuId, productNameSnapshot, productSkuNameSnapshot, unitPrice, quantity, amount, contactType, paymentProvider, fulfillmentSourceSnapshot, deliveryTypeSnapshot, status, paymentStatus, deliveryStatus, createdAt, updatedAt) VALUES (2, 'ORDER-ZERO-1', 1, 1, 'Supplier product', 'SKU', 0, 1, 0, 'EMAIL', 'TEST', 'SUPPLIER', 'SUPPLIER', 'PENDING', 'UNPAID', 'NOT_DELIVERED', ?, ?)",
+    ).run(now, now);
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(new Request(input, init).url).pathname;
+      if (path.endsWith("/commodity/item")) return Response.json({ code: 200, data: { code: "CODE1", name: "ACG SKU", price: "1.00", user_price: "1.00", stock: 0, status: 1, delivery_way: 1 } });
+      if (path.endsWith("/commodity/stock")) return Response.json({ code: 200, data: { stock: 0 } });
+      throw new Error(`unexpected path: ${path}`);
+    }) as unknown as typeof fetch;
+
+    const zeroScheduled: Promise<unknown>[] = [];
+    const zeroResult = await confirmOrderPayment(context.database, 2, { scheduleBackground: (promise) => zeroScheduled.push(promise) });
+    expect(zeroScheduled).toHaveLength(0);
+    expect(zeroResult).toEqual({ outcome: "DELIVERY_FAILED", deliveryError: "supplier_stock_insufficient" });
+    expect(context.sqlite.query("SELECT status, paymentStatus FROM `order` WHERE id = 2").get()).toEqual({
+      status: "PENDING",
+      paymentStatus: "UNPAID",
+    });
+    expect(context.sqlite.query("SELECT COUNT(*) AS count FROM supplierOrder WHERE orderId = 2").get()).toEqual({ count: 0 });
+  });
+
+  test("single-account supplier with stale accountLockedAt releases reservation and re-selects the sole account", async () => {
+    const context = createTestDatabase();
+    databases.push(context);
+    const now = Date.now();
+    seed(context.sqlite, {
+      state: "failed",
+      upstreamOrderId: null,
+      reservedCostMinor: "10",
+      accountLockedAt: now - 60_000,
+      totalCostMinor: "10",
+      credentialsJson: JSON.stringify({ apiKey: "key", apiSecret: "secret" }),
+    });
+    context.sqlite.query("UPDATE supplierAccount SET balanceMinor = '1000', reserveBalanceMinor = '10', balanceSyncedAt = ? WHERE id = 'account-1'").run(now);
+    context.sqlite.query("UPDATE supplierBinding SET upstreamProductId = '10', upstreamSkuId = '1', stockQuantity = 5 WHERE id = 1").run();
+    context.sqlite.query("UPDATE supplierOrder SET bindingSnapshotJson = '{\"upstreamProductId\":\"10\",\"upstreamSkuId\":\"1\"}' WHERE id = 1").run();
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(new Request(input, init).url).pathname;
+      if (path.endsWith("/products/10")) {
+        return Response.json({
+          ok: true,
+          product: {
+            id: 10,
+            title: { "zh-CN": "Supplier product" },
+            description: null,
+            images: [],
+            tags: [],
+            category_id: 0,
+            is_active: true,
+            skus: [{ id: 1, sku_code: "SKU", spec_values: null, price_amount: "0.10", member_price: null, stock_quantity: 5, is_active: true }],
+          },
+        });
+      }
+      if (path.endsWith("/orders")) return Response.json({ ok: true, order_id: 5001, status: "paid", currency: "CNY" });
+      throw new Error(`unexpected path: ${path}`);
+    }) as unknown as typeof fetch;
+
+    const before = Date.now();
+    const result = await processSupplierOrder(context.database, 1);
+    expect(result).toEqual({ status: "processing" });
+    expect(reserveBalance(context.sqlite)).toBe(10);
+    const task = context.sqlite.query("SELECT state, selectedAccountId, upstreamOrderId, reservedCostMinor, nextRetryAt FROM supplierOrder WHERE id = 1").get() as {
+      state: string;
+      selectedAccountId: string;
+      upstreamOrderId: string;
+      reservedCostMinor: string;
+      nextRetryAt: number;
+    };
+    expect(task.state).toBe("processing");
+    expect(task.selectedAccountId).toBe("account-1");
+    expect(task.upstreamOrderId).toBe("5001");
+    expect(task.reservedCostMinor).toBe("10");
+    expect(task.nextRetryAt - before).toBeLessThan(60_000);
+  });
+
+  test("multi-account supplier releases stale reservation on account A and prefers account B", async () => {
+    const context = createTestDatabase();
+    databases.push(context);
+    const now = Date.now();
+    const creds = JSON.stringify({ apiKey: "key", apiSecret: "secret" });
+    seed(context.sqlite, {
+      state: "failed",
+      upstreamOrderId: null,
+      reservedCostMinor: "10",
+      accountLockedAt: now - 60_000,
+      totalCostMinor: "10",
+      credentialsJson: creds,
+    });
+    context.sqlite.query("UPDATE supplierAccount SET balanceMinor = '1000', reserveBalanceMinor = '10', balanceSyncedAt = ? WHERE id = 'account-1'").run(now);
+    context.sqlite.query(
+      "INSERT INTO supplierAccount (id, provider, baseUrl, normalizedApiOrigin, protocolVersion, name, credentialsJson, balanceMinor, balanceSyncedAt, reserveBalanceMinor, enabled, createdAt, updatedAt) VALUES ('account-2', 'dujiao_next', 'https://supplier.example', 'https://supplier.example', 'dujiao_next_v1', 'Account 2', ?, '1000', ?, '0', 1, ?, ?)",
+    ).run(creds, now, now, now);
+    context.sqlite.query("UPDATE supplierBinding SET upstreamProductId = '10', upstreamSkuId = '1', stockQuantity = 5 WHERE id = 1").run();
+    context.sqlite.query("UPDATE supplierOrder SET bindingSnapshotJson = '{\"upstreamProductId\":\"10\",\"upstreamSkuId\":\"1\"}' WHERE id = 1").run();
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(new Request(input, init).url).pathname;
+      if (path.endsWith("/products/10")) {
+        return Response.json({
+          ok: true,
+          product: {
+            id: 10,
+            title: { "zh-CN": "Supplier product" },
+            description: null,
+            images: [],
+            tags: [],
+            category_id: 0,
+            is_active: true,
+            skus: [{ id: 1, sku_code: "SKU", spec_values: null, price_amount: "0.10", member_price: null, stock_quantity: 5, is_active: true }],
+          },
+        });
+      }
+      if (path.endsWith("/orders")) return Response.json({ ok: true, order_id: 5002, status: "paid", currency: "CNY" });
+      throw new Error(`unexpected path: ${path}`);
+    }) as unknown as typeof fetch;
+
+    expect(await processSupplierOrder(context.database, 1)).toEqual({ status: "processing" });
+    expect(rawReserveBalance(context.sqlite, "account-1").reserveBalanceMinor).toBe("0");
+    expect(rawReserveBalance(context.sqlite, "account-2").reserveBalanceMinor).toBe("10");
+    expect(context.sqlite.query("SELECT selectedAccountId, upstreamOrderId FROM supplierOrder WHERE id = 1").get()).toEqual({
+      selectedAccountId: "account-2",
+      upstreamOrderId: "5002",
+    });
+  });
+
+  test("dujiao_next HTTP 502 on submitOrder moves to uncertain without releasing selection and callback still fulfills; HTTP 400 fails retryably", async () => {
+    const context = createTestDatabase();
+    databases.push(context);
+    const now = Date.now();
+    const creds = JSON.stringify({ apiKey: "key-1", apiSecret: "secret-1" });
+    seed(context.sqlite, {
+      id: 1,
+      orderId: 1,
+      state: "pending",
+      upstreamOrderId: null,
+      reservedCostMinor: null,
+      accountLockedAt: null,
+      credentialsJson: creds,
+    });
+    seed(context.sqlite, {
+      id: 2,
+      orderId: 2,
+      state: "pending",
+      upstreamOrderId: null,
+      reservedCostMinor: null,
+      accountLockedAt: null,
+      skipAccountAndOrder: true,
+    });
+    context.sqlite.query("UPDATE supplierAccount SET balanceMinor = '1000', reserveBalanceMinor = '0', balanceSyncedAt = ? WHERE id = 'account-1'").run(now);
+    context.sqlite.query("UPDATE supplierBinding SET upstreamProductId = '10', upstreamSkuId = '1', stockQuantity = 5 WHERE id = 1").run();
+    context.sqlite.query("UPDATE supplierOrder SET selectedAccountId = NULL, providerRequestNo = NULL, bindingSnapshotJson = '{\"upstreamProductId\":\"10\",\"upstreamSkuId\":\"1\"}' WHERE id IN (1, 2)").run();
+
+    let orderStatus = 502;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(new Request(input, init).url).pathname;
+      if (path.endsWith("/products/10")) {
+        return Response.json({
+          ok: true,
+          product: {
+            id: 10,
+            title: { "zh-CN": "Supplier product" },
+            description: null,
+            images: [],
+            tags: [],
+            category_id: 0,
+            is_active: true,
+            skus: [{ id: 1, sku_code: "SKU", spec_values: null, price_amount: "0.10", member_price: null, stock_quantity: 5, is_active: true }],
+          },
+        });
+      }
+      if (path.endsWith("/orders")) {
+        if (orderStatus === 502) return Response.json({ msg: "bad gateway" }, { status: 502 });
+        return Response.json({ error_code: "insufficient_stock", error_message: "out of stock" }, { status: 400 });
+      }
+      throw new Error(`unexpected path: ${path}`);
+    }) as unknown as typeof fetch;
+
+    expect(await processSupplierOrder(context.database, 1)).toEqual({ status: "uncertain", errorCode: "supplier_status_502" });
+    const uncertainRow = context.sqlite.query("SELECT state, selectedAccountId, providerRequestNo, reservedCostMinor, nextRetryAt FROM supplierOrder WHERE id = 1").get() as {
+      state: string;
+      selectedAccountId: string;
+      providerRequestNo: string;
+      reservedCostMinor: string;
+      nextRetryAt: number | null;
+    };
+    expect(uncertainRow.state).toBe("uncertain");
+    expect(uncertainRow.selectedAccountId).toBe("account-1");
+    expect(uncertainRow.providerRequestNo).toBe("cffk1o1");
+    expect(uncertainRow.reservedCostMinor).toBe("10");
+    expect(uncertainRow.nextRetryAt).not.toBeNull();
+    expect(rawReserveBalance(context.sqlite).reserveBalanceMinor).toBe("10");
+
+    // Late callback from Dujiao Next still matches the preserved requestNo and fulfills once.
+    const timestamp = String(Math.floor(now / 1000));
+    const body = JSON.stringify({
+      event: "order.delivered",
+      order_id: 7777,
+      downstream_order_no: "cffk1o1",
+      status: "completed",
+      fulfillment: { status: "delivered", payload: "CARD-LATE-CB" },
+    });
+    const signature = signDujiaoNextRequest({ method: "POST", path: "/api/v1/upstream/callback", timestamp, rawBody: body, apiSecret: "secret-1" });
+    const response = await handleDujiaoSupplierCallback(
+      context.database,
+      "account-1",
+      new Request("https://shop.example/api/suppliers/dujiao-next/callback/account-1", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Dujiao-Next-Timestamp": timestamp,
+          "Dujiao-Next-Api-Key": "key-1",
+          "Dujiao-Next-Signature": signature,
+        },
+        body,
+      }),
+      now,
+    );
+    expect(response.status).toBe(200);
+    expect(context.sqlite.query("SELECT state, reservedCostMinor FROM supplierOrder WHERE id = 1").get()).toEqual({ state: "supplied", reservedCostMinor: null });
+    expect(rawReserveBalance(context.sqlite).reserveBalanceMinor).toBe("0");
+
+    // HTTP 400 rejection releases reservation, clears selection, and schedules a retry.
+    orderStatus = 400;
+    expect(await processSupplierOrder(context.database, 2)).toEqual({ status: "failed", errorCode: "insufficient_stock" });
+    const failed = context.sqlite.query("SELECT state, selectedAccountId, providerRequestNo, reservedCostMinor, nextRetryAt FROM supplierOrder WHERE id = 2").get() as {
+      state: string;
+      selectedAccountId: string | null;
+      providerRequestNo: string | null;
+      reservedCostMinor: string | null;
+      nextRetryAt: number | null;
+    };
+    expect(failed.state).toBe("failed");
+    expect(failed.selectedAccountId).toBeNull();
+    expect(failed.providerRequestNo).toBeNull();
+    expect(failed.reservedCostMinor).toBeNull();
+    expect(failed.nextRetryAt).not.toBeNull();
+    expect(rawReserveBalance(context.sqlite).reserveBalanceMinor).toBe("0");
+  });
+
+  test("ACG timeout enters uncertain with auto-recovery via queryByRequestNo for found, not_found, and unsupported", async () => {
+    const context = createTestDatabase();
+    databases.push(context);
+    const now = Date.now();
+    seedProduct(context.sqlite, {
+      productId: 1,
+      name: "ACG product",
+      slug: "acg-product",
+      sku: {
+        id: 1,
+        name: "SKU",
+        price: 500,
+        fulfillmentSource: "SUPPLIER",
+        deliveryType: "SUPPLIER",
+        fixedDeliveryContent: null,
+        maxBuy: 10,
+      },
+    });
+    context.sqlite.query(
+      "INSERT INTO supplierAccount (id, provider, baseUrl, normalizedApiOrigin, protocolVersion, name, credentialsJson, balanceMinor, balanceSyncedAt, reserveBalanceMinor, enabled, createdAt, updatedAt) VALUES ('account-acg', 'acg', 'https://supplier.example', 'https://supplier.example', 'acg_v3.1.2_plus', 'ACG', ?, '10000', ?, '0', 1, ?, ?)",
+    ).run(JSON.stringify({ apiId: "api-id", appKey: "app-key" }), now, now, now);
+    context.sqlite.query(
+      "INSERT INTO supplierBinding (id, productSkuId, provider, normalizedApiOrigin, protocolVersion, upstreamProductId, upstreamSkuId, upstreamProductName, upstreamSkuName, referenceCostMinor, maxCostMinor, stockQuantity, remoteStatus, createdAt, updatedAt) VALUES (1, 1, 'acg', 'https://supplier.example', 'acg_v3.1.2_plus', 'CODE1', 'CODE1', 'ACG product', 'SKU', '100', '200', 5, 'active', ?, ?)",
+    ).run(now, now);
+    for (const id of [1, 2, 3, 4]) {
+      context.sqlite.query(
+        "INSERT INTO `order` (id, orderNo, productId, productSkuId, productNameSnapshot, productSkuNameSnapshot, unitPrice, quantity, amount, contactType, paymentProvider, fulfillmentSourceSnapshot, deliveryTypeSnapshot, status, paymentStatus, deliveryStatus, createdAt, updatedAt) VALUES (?, ?, 1, 1, 'ACG product', 'SKU', 500, 1, 500, 'EMAIL', 'TEST', 'SUPPLIER', 'SUPPLIER', 'PAID', 'PAID', 'NOT_DELIVERED', ?, ?)",
+      ).run(id, `ORDER-ACG-${id}`, now, now);
+      context.sqlite.query(
+        "INSERT INTO supplierOrder (id, orderId, productSkuId, supplierBindingId, quantity, bindingSnapshotJson, state, createdAt, updatedAt) VALUES (?, ?, 1, 1, 1, '{\"upstreamProductId\":\"CODE1\",\"upstreamSkuId\":\"CODE1\"}', 'pending', ?, ?)",
+      ).run(id, id, now, now);
+    }
+
+    let lookupMode: "found" | "not_found" | "unsupported" = "found";
+    let tradeBehavior: "timeout" | "duplicate" | "success" = "timeout";
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(new Request(input, init).url).pathname;
+      if (path.endsWith("/commodity/item")) return Response.json({ code: 200, data: { code: "CODE1", name: "ACG SKU", price: "1.00", user_price: "1.00", stock: 5, status: 1, delivery_way: 1 } });
+      if (path.endsWith("/commodity/stock")) return Response.json({ code: 200, data: { stock: 5 } });
+      if (path.endsWith("/commodity/valuation")) return Response.json({ code: 200, data: { price: "1.00" } });
+      if (path.endsWith("/commodity/trade")) {
+        if (tradeBehavior === "timeout") throw new Error("network timeout");
+        if (tradeBehavior === "duplicate") return Response.json({ code: 0, msg: "The request ID already exists" });
+        return Response.json({ code: 200, data: { tradeNo: "ACG-RETRY-OK", secret: "CARD-RETRY-OK", delivery_status: 1 } });
+      }
+      if (path.endsWith("/commodity/queryByRequest")) {
+        if (lookupMode === "found") return Response.json({ code: 200, data: { found: true, status: 1, trade_no: "ACG-FOUND-1", secret: "CARD-ACG-FOUND", delivery_status: 1 } });
+        if (lookupMode === "not_found") return Response.json({ code: 200, data: { found: false } });
+        return new Response("<html>404</html>", { status: 404, headers: { "content-type": "text/html" } });
+      }
+      throw new Error(`unexpected path: ${path}`);
+    }) as unknown as typeof fetch;
+
+    // Case 1: timeout -> uncertain (scheduled) -> queryByRequest finds it -> delivered.
+    expect(await processSupplierOrder(context.database, 1)).toEqual({ status: "uncertain", errorCode: "supplier_request_uncertain" });
+    const row1 = context.sqlite.query("SELECT state, selectedAccountId, providerRequestNo, reservedCostMinor, nextRetryAt FROM supplierOrder WHERE id = 1").get() as { state: string; selectedAccountId: string; providerRequestNo: string; reservedCostMinor: string; nextRetryAt: number | null };
+    expect(row1.state).toBe("uncertain");
+    expect(row1.selectedAccountId).toBe("account-acg");
+    expect(row1.providerRequestNo).toBe("cffk1o1");
+    expect(row1.reservedCostMinor).toBe("100");
+    expect(row1.nextRetryAt).not.toBeNull();
+    context.sqlite.query("UPDATE supplierOrder SET nextRetryAt = ? WHERE id = 1").run(Date.now() - 1000);
+    lookupMode = "found";
+    expect(await processSupplierOrder(context.database, 1)).toEqual({ status: "supplied" });
+    expect(context.sqlite.query("SELECT deliveryStatus FROM `order` WHERE id = 1").get()).toEqual({ deliveryStatus: "DELIVERED" });
+
+    // Case 2: timeout -> queryByRequest returns not_found -> releases & fails retryably -> retries and succeeds.
+    expect(await processSupplierOrder(context.database, 2)).toEqual({ status: "uncertain", errorCode: "supplier_request_uncertain" });
+    context.sqlite.query("UPDATE supplierOrder SET nextRetryAt = ? WHERE id = 2").run(Date.now() - 1000);
+    lookupMode = "not_found";
+    expect(await processSupplierOrder(context.database, 2)).toEqual({ status: "failed", errorCode: "supplier_order_not_found_on_reconcile" });
+    expect(context.sqlite.query("SELECT selectedAccountId, reservedCostMinor FROM supplierOrder WHERE id = 2").get()).toEqual({ selectedAccountId: null, reservedCostMinor: null });
+    context.sqlite.query("UPDATE supplierOrder SET nextRetryAt = ? WHERE id = 2").run(Date.now() - 1000);
+    tradeBehavior = "success";
+    expect(await processSupplierOrder(context.database, 2)).toEqual({ status: "supplied" });
+
+    // Case 3: timeout -> queryByRequest returns HTML 404 -> stops auto-polling safely in uncertain.
+    tradeBehavior = "timeout";
+    expect(await processSupplierOrder(context.database, 3)).toEqual({ status: "uncertain", errorCode: "supplier_request_uncertain" });
+    context.sqlite.query("UPDATE supplierOrder SET nextRetryAt = ? WHERE id = 3").run(Date.now() - 1000);
+    lookupMode = "unsupported";
+    expect(await processSupplierOrder(context.database, 3)).toEqual({ status: "uncertain", errorCode: "supplier_request_uncertain" });
+    expect(context.sqlite.query("SELECT state, nextRetryAt FROM supplierOrder WHERE id = 3").get()).toEqual({ state: "uncertain", nextRetryAt: null });
+
+    // Case 4: duplicate request error on submitOrder recovers immediately via queryByRequest.
+    tradeBehavior = "duplicate";
+    lookupMode = "found";
+    expect(await processSupplierOrder(context.database, 4)).toEqual({ status: "supplied" });
+    expect(context.sqlite.query("SELECT deliveryStatus FROM `order` WHERE id = 4").get()).toEqual({ deliveryStatus: "DELIVERED" });
+  });
+
+  test("processPendingSupplierOrders auto-recovers expired ACG v3.1.2+ submitting task via queryByRequestNo", async () => {
+    const context = createTestDatabase();
+    databases.push(context);
+    const now = Date.now();
+    seedProduct(context.sqlite, {
+      productId: 1,
+      name: "ACG product",
+      slug: "acg-product",
+      sku: {
+        id: 1,
+        name: "SKU",
+        price: 500,
+        fulfillmentSource: "SUPPLIER",
+        deliveryType: "SUPPLIER",
+        fixedDeliveryContent: null,
+        maxBuy: 10,
+      },
+    });
+    context.sqlite.query(
+      "INSERT INTO supplierAccount (id, provider, baseUrl, normalizedApiOrigin, protocolVersion, name, credentialsJson, balanceMinor, reserveBalanceMinor, enabled, createdAt, updatedAt) VALUES ('account-acg', 'acg', 'https://supplier.example', 'https://supplier.example', 'acg_v3.1.2_plus', 'ACG', ?, '10000', '100', 1, ?, ?)",
+    ).run(JSON.stringify({ apiId: "api-id", appKey: "app-key" }), now, now);
+    context.sqlite.query(
+      "INSERT INTO supplierBinding (id, productSkuId, provider, normalizedApiOrigin, protocolVersion, upstreamProductId, upstreamSkuId, upstreamProductName, upstreamSkuName, referenceCostMinor, maxCostMinor, stockQuantity, remoteStatus, createdAt, updatedAt) VALUES (1, 1, 'acg', 'https://supplier.example', 'acg_v3.1.2_plus', 'CODE1', 'CODE1', 'ACG product', 'SKU', '100', '200', 5, 'active', ?, ?)",
+    ).run(now, now);
+    context.sqlite.query(
+      "INSERT INTO `order` (id, orderNo, productId, productSkuId, productNameSnapshot, productSkuNameSnapshot, unitPrice, quantity, amount, contactType, paymentProvider, fulfillmentSourceSnapshot, deliveryTypeSnapshot, status, paymentStatus, deliveryStatus, createdAt, updatedAt) VALUES (1, 'ORDER-ACG-EXPIRED', 1, 1, 'ACG product', 'SKU', 500, 1, 500, 'EMAIL', 'TEST', 'SUPPLIER', 'SUPPLIER', 'PAID', 'PAID', 'NOT_DELIVERED', ?, ?)",
+    ).run(now, now);
+    context.sqlite.query(
+      "INSERT INTO supplierOrder (id, orderId, productSkuId, supplierBindingId, selectedAccountId, providerRequestNo, upstreamOrderId, quantity, reservedCostMinor, accountLockedAt, leaseToken, leaseUntil, bindingSnapshotJson, state, createdAt, updatedAt) VALUES (1, 1, 1, 1, 'account-acg', 'cffk1o1', NULL, 1, '100', ?, 'dead', ?, '{\"upstreamProductId\":\"CODE1\",\"upstreamSkuId\":\"CODE1\"}', 'submitting', ?, ?)",
+    ).run(now - 20_000, now - 10_000, now - 20_000, now - 20_000);
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(new Request(input, init).url).pathname;
+      if (path.endsWith("/commodity/queryByRequest")) {
+        return Response.json({ code: 200, data: { found: true, status: 1, trade_no: "ACG-EXP-1", secret: "CARD-EXPIRED-OK", delivery_status: 1 } });
+      }
+      throw new Error(`unexpected path: ${path}`);
+    }) as unknown as typeof fetch;
+
+    const summary = await processPendingSupplierOrders(context.database, {}, 10);
+    expect(summary).toEqual({ attempted: 1, supplied: 1, failed: 0 });
+    expect(context.sqlite.query("SELECT state, upstreamOrderId, reservedCostMinor FROM supplierOrder WHERE id = 1").get()).toEqual({
+      state: "supplied",
+      upstreamOrderId: "ACG-EXP-1",
+      reservedCostMinor: null,
+    });
+    expect(context.sqlite.query("SELECT deliveryStatus FROM `order` WHERE id = 1").get()).toEqual({ deliveryStatus: "DELIVERED" });
+    expect(rawReserveBalance(context.sqlite, "account-acg").reserveBalanceMinor).toBe("0");
+  });
+
+  test("dujiao_next uncertain tasks recover idempotently on original account and requestNo, handle 409 order_in_progress, payment_failed, and rotated credentials", async () => {
+    const context = createTestDatabase();
+    databases.push(context);
+    const now = Date.now();
+    const credsA = JSON.stringify({ apiKey: "key-a", apiSecret: "secret-a" });
+    const credsB = JSON.stringify({ apiKey: "key-b", apiSecret: "secret-b" });
+    seed(context.sqlite, {
+      id: 1,
+      orderId: 1,
+      state: "pending",
+      upstreamOrderId: null,
+      reservedCostMinor: null,
+      accountLockedAt: null,
+      credentialsJson: credsA,
+    });
+    context.sqlite.query("UPDATE supplierAccount SET balanceMinor = '1000', reserveBalanceMinor = '0', balanceSyncedAt = ?, lastSelectedAt = ? WHERE id = 'account-1'").run(now, now);
+    context.sqlite.query(
+      "INSERT INTO supplierAccount (id, provider, baseUrl, normalizedApiOrigin, protocolVersion, name, credentialsJson, balanceMinor, balanceSyncedAt, reserveBalanceMinor, enabled, lastSelectedAt, createdAt, updatedAt) VALUES ('account-2', 'dujiao_next', 'https://supplier.example', 'https://supplier.example', 'dujiao_next_v1', 'Account B', ?, '1000', ?, '0', 1, ?, ?, ?)",
+    ).run(credsB, now, now + 1000, now, now);
+    context.sqlite.query("UPDATE supplierBinding SET upstreamProductId = '10', upstreamSkuId = '1', stockQuantity = 5 WHERE id = 1").run();
+    context.sqlite.query("UPDATE supplierOrder SET selectedAccountId = NULL, providerRequestNo = NULL, bindingSnapshotJson = '{\"upstreamProductId\":\"10\",\"upstreamSkuId\":\"1\"}' WHERE id = 1").run();
+
+    for (const id of [2, 3]) {
+      seed(context.sqlite, {
+        id,
+        orderId: id,
+        state: "pending",
+        upstreamOrderId: null,
+        reservedCostMinor: null,
+        accountLockedAt: null,
+        skipAccountAndOrder: true,
+      });
+      context.sqlite.query("UPDATE supplierOrder SET selectedAccountId = NULL, providerRequestNo = NULL, bindingSnapshotJson = '{\"upstreamProductId\":\"10\",\"upstreamSkuId\":\"1\"}' WHERE id = ?").run(id);
+    }
+
+    const orderCalls: Array<{ apiKey: string | null; downstreamOrderNo: string }> = [];
+    let orderBehavior: "502" | "in_progress" | "ok" | "payment_failed" = "502";
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      const path = new URL(request.url).pathname;
+      if (path.endsWith("/products/10")) {
+        return Response.json({
+          ok: true,
+          product: {
+            id: 10,
+            title: { "zh-CN": "Supplier product" },
+            description: null,
+            images: [],
+            tags: [],
+            category_id: 0,
+            is_active: true,
+            skus: [{ id: 1, sku_code: "SKU", spec_values: null, price_amount: "0.10", member_price: null, stock_quantity: 5, is_active: true }],
+          },
+        });
+      }
+      if (path.endsWith("/orders")) {
+        const payload = await request.json() as { downstream_order_no: string };
+        orderCalls.push({ apiKey: request.headers.get("Dujiao-Next-Api-Key"), downstreamOrderNo: payload.downstream_order_no });
+        if (orderBehavior === "502") return Response.json({ msg: "bad gateway" }, { status: 502 });
+        if (orderBehavior === "in_progress") return Response.json({ error_code: "order_in_progress", error_message: "in progress" }, { status: 409 });
+        if (orderBehavior === "payment_failed") return Response.json({ ok: false, error_code: "payment_failed", error_message: "wallet balance insufficient" });
+        return Response.json({ ok: true, order_id: 8888, status: "paid", currency: "CNY" });
+      }
+      throw new Error(`unexpected path: ${path}`);
+    }) as unknown as typeof fetch;
+
+    // Case 1: 502 -> 409 order_in_progress -> ok, strictly locked to account-1 & cffk1o1 with no double reservation.
+    expect(await processSupplierOrder(context.database, 1)).toEqual({ status: "uncertain", errorCode: "supplier_status_502" });
+    context.sqlite.query("UPDATE supplierOrder SET nextRetryAt = ? WHERE id = 1").run(Date.now() - 1000);
+    orderBehavior = "in_progress";
+    expect(await processSupplierOrder(context.database, 1)).toEqual({ status: "uncertain", errorCode: "order_in_progress" });
+    expect(context.sqlite.query("SELECT state, selectedAccountId, providerRequestNo, reservedCostMinor FROM supplierOrder WHERE id = 1").get()).toEqual({
+      state: "uncertain",
+      selectedAccountId: "account-1",
+      providerRequestNo: "cffk1o1",
+      reservedCostMinor: "10",
+    });
+    expect(rawReserveBalance(context.sqlite, "account-1").reserveBalanceMinor).toBe("10");
+    expect(rawReserveBalance(context.sqlite, "account-2").reserveBalanceMinor).toBe("0");
+
+    context.sqlite.query("UPDATE supplierOrder SET nextRetryAt = ? WHERE id = 1").run(Date.now() - 1000);
+    orderBehavior = "ok";
+    expect(await processSupplierOrder(context.database, 1)).toEqual({ status: "processing" });
+    expect(context.sqlite.query("SELECT state, selectedAccountId, upstreamOrderId, reservedCostMinor FROM supplierOrder WHERE id = 1").get()).toEqual({
+      state: "processing",
+      selectedAccountId: "account-1",
+      upstreamOrderId: "8888",
+      reservedCostMinor: "10",
+    });
+    expect(rawReserveBalance(context.sqlite, "account-1").reserveBalanceMinor).toBe("10");
+    expect(rawReserveBalance(context.sqlite, "account-2").reserveBalanceMinor).toBe("0");
+    expect(orderCalls).toEqual([
+      { apiKey: "key-a", downstreamOrderNo: "cffk1o1" },
+      { apiKey: "key-a", downstreamOrderNo: "cffk1o1" },
+      { apiKey: "key-a", downstreamOrderNo: "cffk1o1" },
+    ]);
+
+    // Case 2: 502 -> idempotent replay returns ok:false payment_failed -> releases reservation and clears selection.
+    orderBehavior = "502";
+    expect(await processSupplierOrder(context.database, 2)).toEqual({ status: "uncertain", errorCode: "supplier_status_502" });
+    context.sqlite.query("UPDATE supplierOrder SET nextRetryAt = ? WHERE id = 2").run(Date.now() - 1000);
+    orderBehavior = "payment_failed";
+    expect(await processSupplierOrder(context.database, 2)).toEqual({ status: "failed", errorCode: "payment_failed" });
+    expect(context.sqlite.query("SELECT state, selectedAccountId, providerRequestNo, reservedCostMinor FROM supplierOrder WHERE id = 2").get()).toEqual({
+      state: "failed",
+      selectedAccountId: null,
+      providerRequestNo: null,
+      reservedCostMinor: null,
+    });
+    expect(rawReserveBalance(context.sqlite, "account-1").reserveBalanceMinor).toBe("10");
+
+    // Case 3: credentials revision rotated while uncertain -> halts auto-retry without calling POST /orders.
+    orderBehavior = "502";
+    expect(await processSupplierOrder(context.database, 3)).toEqual({ status: "uncertain", errorCode: "supplier_status_502" });
+    const callsBeforeRotation = orderCalls.length;
+    context.sqlite.query("UPDATE supplierAccount SET credentialsRevision = credentialsRevision + 1 WHERE id = 'account-1'").run();
+    context.sqlite.query("UPDATE supplierOrder SET nextRetryAt = ? WHERE id = 3").run(Date.now() - 1000);
+    expect(await processSupplierOrder(context.database, 3)).toEqual({ status: "uncertain", errorCode: "supplier_status_502" });
+    expect(context.sqlite.query("SELECT state, nextRetryAt FROM supplierOrder WHERE id = 3").get()).toEqual({ state: "uncertain", nextRetryAt: null });
+    expect(orderCalls).toHaveLength(callsBeforeRotation);
+  });
 });

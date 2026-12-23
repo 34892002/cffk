@@ -85,7 +85,10 @@ async function internalOnQueryOrder(input: {
     clientIp: context.clientIp,
   });
 
-  return new PaymentFlowService(context.env.DB, context.env).query(input.orderNo, userId, input.email);
+  const waitUntil = typeof context.ctx?.waitUntil === "function"
+    ? (promise: Promise<unknown>) => context.ctx!.waitUntil(promise)
+    : undefined;
+  return new PaymentFlowService(context.env.DB, context.env, waitUntil).query(input.orderNo, userId, input.email);
 }
 
 export const onListAccountOrders = telefuncAction(internalOnListAccountOrders);

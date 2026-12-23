@@ -532,3 +532,178 @@ test("ACG and ACG v3.1.1 accept numeric trade numbers on submitOrder", async () 
     cards: ["CARD-LEGACY-NUM"],
   });
 });
+
+test("ACG respects delivery_status over placeholder secret text", async () => {
+  const responses = [
+    jsonResponse({ code: 200, data: { tradeNo: "ds-1", secret: "ORDER-QUEUED-TEXT", delivery_status: 0 } }),
+    jsonResponse({ code: 200, data: { status: 1, secret: "REAL-CARD-1", delivery_status: 1 } }),
+  ];
+  const adapter = new AcgAdapter({
+    baseUrl: "https://acg.example",
+    apiId: "api-id",
+    appKey: "app-key",
+    currency: "CNY",
+    currencyDecimals: 2,
+    fetcher: async () => responses.shift()!,
+  });
+
+  await expect(adapter.submitOrder({ skuId: "SKU-1", quantity: 1, requestNo: "cffk1o1", callbackUrl: "", traceId: "t-1" })).resolves.toEqual({
+    status: "processing",
+    upstreamOrderId: "ds-1",
+  });
+  await expect(adapter.reconcileOrder({ upstreamOrderId: "ds-1", skuId: "SKU-1", quantity: 1, requestNo: "cffk1o1", callbackUrl: "", traceId: "t-1" })).resolves.toEqual({
+    status: "supplied",
+    upstreamOrderId: "ds-1",
+    cards: ["REAL-CARD-1"],
+  });
+});
+
+test("ACG queryByRequestNo handles found, not_found, HTML 404, and hyphenated requestNo", async () => {
+  const adapterFound = new AcgAdapter({
+    baseUrl: "https://acg.example",
+    apiId: "api-id",
+    appKey: "app-key",
+    currency: "CNY",
+    currencyDecimals: 2,
+    fetcher: async () => jsonResponse({ code: 200, data: { found: true, status: 1, trade_no: "T100", secret: "CARD-FOUND", delivery_status: 1 } }),
+  });
+  await expect(adapterFound.queryByRequestNo({ requestNo: "cffk1o1" })).resolves.toEqual({
+    status: "supplied",
+    upstreamOrderId: "T100",
+    cards: ["CARD-FOUND"],
+  });
+
+  const adapterMissing = new AcgAdapter({
+    baseUrl: "https://acg.example",
+    apiId: "api-id",
+    appKey: "app-key",
+    currency: "CNY",
+    currencyDecimals: 2,
+    fetcher: async () => jsonResponse({ code: 200, data: { found: false } }),
+  });
+  await expect(adapterMissing.queryByRequestNo({ requestNo: "cffk1o1" })).resolves.toEqual({ status: "not_found" });
+
+  const adapter404 = new AcgAdapter({
+    baseUrl: "https://acg.example",
+    apiId: "api-id",
+    appKey: "app-key",
+    currency: "CNY",
+    currencyDecimals: 2,
+    fetcher: async () => new Response("<html>404 Not Found</html>", { status: 404, headers: { "content-type": "text/html" } }),
+  });
+  await expect(adapter404.queryByRequestNo({ requestNo: "cffk1o1" })).resolves.toEqual({ status: "unsupported" });
+
+  let called = false;
+  const adapterHyphen = new AcgAdapter({
+    baseUrl: "https://acg.example",
+    apiId: "api-id",
+    appKey: "app-key",
+    currency: "CNY",
+    currencyDecimals: 2,
+    fetcher: async () => { called = true; throw new Error("should not call"); },
+  });
+  await expect(adapterHyphen.queryByRequestNo({ requestNo: "cffk-1-1" })).resolves.toEqual({ status: "unsupported" });
+  expect(called).toBe(false);
+});
+
+test("ACG and Dujiao Next classify rejected, uncertain, and duplicate failures accurately", async () => {
+  const acgRejected = new AcgAdapter({
+    baseUrl: "https://acg.example",
+    apiId: "api-id",
+    appKey: "app-key",
+    currency: "CNY",
+    currencyDecimals: 2,
+    fetcher: async () => jsonResponse({ code: 0, msg: "库存不足" }),
+  });
+  await expect(acgRejected.submitOrder({ skuId: "SKU-1", quantity: 1, requestNo: "cffk1o1", callbackUrl: "", traceId: "t-1" })).rejects.toMatchObject({
+    code: "acg_request_failed",
+    failureKind: "rejected",
+  });
+
+  const acg500 = new AcgAdapter({
+    baseUrl: "https://acg.example",
+    apiId: "api-id",
+    appKey: "app-key",
+    currency: "CNY",
+    currencyDecimals: 2,
+    fetcher: async () => jsonResponse({ code: 500, msg: "server error" }, 500),
+  });
+  await expect(acg500.submitOrder({ skuId: "SKU-1", quantity: 1, requestNo: "cffk1o1", callbackUrl: "", traceId: "t-1" })).rejects.toMatchObject({
+    code: "acg_request_failed",
+    failureKind: "uncertain",
+  });
+
+  const acgDupAdapter = new AcgAdapter({
+    baseUrl: "https://acg.example",
+    apiId: "api-id",
+    appKey: "app-key",
+    currency: "CNY",
+    currencyDecimals: 2,
+    fetcher: async (input, init) => {
+      const path = new URL(new Request(input, init).url).pathname;
+      if (path.endsWith("/trade")) return jsonResponse({ code: 0, msg: "The request ID already exists" });
+      if (path.endsWith("/queryByRequest")) return jsonResponse({ code: 200, data: { found: true, status: 1, trade_no: "DUP-1", secret: "CARD-DUP", delivery_status: 1 } });
+      throw new Error(`unexpected path: ${path}`);
+    },
+  });
+  await expect(acgDupAdapter.submitOrder({ skuId: "SKU-1", quantity: 1, requestNo: "cffk1o1", callbackUrl: "", traceId: "t-1" })).resolves.toEqual({
+    status: "supplied",
+    upstreamOrderId: "DUP-1",
+    cards: ["CARD-DUP"],
+  });
+
+  const dujiao400 = new DujiaoNextAdapter({
+    baseUrl: "https://dujiao.example",
+    apiKey: "api-key",
+    apiSecret: "api-secret",
+    currency: "CNY",
+    currencyDecimals: 2,
+    fetcher: async () => jsonResponse({ error_code: "insufficient_stock", error_message: "out of stock" }, 400),
+  });
+  await expect(dujiao400.submitOrder({ skuId: "7", quantity: 1, requestNo: "cffk1o1", callbackUrl: "", traceId: "t-1" })).rejects.toMatchObject({
+    code: "insufficient_stock",
+    status: 400,
+    failureKind: "rejected",
+  });
+
+  const dujiao502 = new DujiaoNextAdapter({
+    baseUrl: "https://dujiao.example",
+    apiKey: "api-key",
+    apiSecret: "api-secret",
+    currency: "CNY",
+    currencyDecimals: 2,
+    fetcher: async () => jsonResponse({ msg: "bad gateway" }, 502),
+  });
+  await expect(dujiao502.submitOrder({ skuId: "7", quantity: 1, requestNo: "cffk1o1", callbackUrl: "", traceId: "t-1" })).rejects.toMatchObject({
+    status: 502,
+    failureKind: "uncertain",
+  });
+
+  const dujiaoInProgress = new DujiaoNextAdapter({
+    baseUrl: "https://dujiao.example",
+    apiKey: "api-key",
+    apiSecret: "api-secret",
+    currency: "CNY",
+    currencyDecimals: 2,
+    fetcher: async () => jsonResponse({ error_code: "order_in_progress", error_message: "in progress" }, 409),
+  });
+  await expect(dujiaoInProgress.submitOrder({ skuId: "7", quantity: 1, requestNo: "cffk1o1", callbackUrl: "", traceId: "t-1" })).rejects.toMatchObject({
+    code: "order_in_progress",
+    status: 409,
+    failureKind: "uncertain",
+  });
+
+  const dujiaoStockConflict = new DujiaoNextAdapter({
+    baseUrl: "https://dujiao.example",
+    apiKey: "api-key",
+    apiSecret: "api-secret",
+    currency: "CNY",
+    currencyDecimals: 2,
+    fetcher: async () => jsonResponse({ error_code: "insufficient_stock", error_message: "out of stock" }, 409),
+  });
+  await expect(dujiaoStockConflict.submitOrder({ skuId: "7", quantity: 1, requestNo: "cffk1o1", callbackUrl: "", traceId: "t-1" })).rejects.toMatchObject({
+    code: "insufficient_stock",
+    status: 409,
+    failureKind: "rejected",
+  });
+});

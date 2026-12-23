@@ -41,6 +41,12 @@ export type SupplierProduct = {
 	skus: SupplierSku[];
 };
 
+export type SupplierRequestLookupResult =
+	| { status: "supplied"; upstreamOrderId: string; cards: string[] }
+	| { status: "processing"; upstreamOrderId: string }
+	| { status: "not_found" }
+	| { status: "unsupported" };
+
 export interface SupplierAdapter {
 	testConnection(): Promise<{ siteName: string; balance: SupplierBalance }>;
 	listProducts(input: {
@@ -74,4 +80,8 @@ export interface SupplierAdapter {
 		traceId: string;
 		purchaseContext?: SupplierPurchaseContext;
 	}): Promise<SupplierPurchaseResult>;
+	queryByRequestNo?(input: {
+		requestNo: string;
+		purchaseContext?: SupplierPurchaseContext;
+	}): Promise<SupplierRequestLookupResult>;
 }

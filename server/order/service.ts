@@ -19,6 +19,7 @@ import { generateOrderNo } from "@/server/order/order-number";
 import { PaymentLogService } from "@/server/payment/log-service";
 import type { AddressSnapshot, PaymentAddressInput } from "@/server/payment/types";
 import type { PaymentProviderKind } from "@/server/payment/registry";
+import { reportUnexpectedServerError } from "@/server/error-handling";
 import { createSupplierOrder } from "@/server/supplier/purchase";
 import { processSupplierOrder } from "@/server/supplier/process";
 import { assertSupplierSkuOrderable } from "@/server/supplier/eligibility";
@@ -229,14 +230,28 @@ export type PaymentConfirmationResult = {
   deliveryError?: string;
 };
 
-export async function confirmOrderPayment(database: D1Database, orderId: number): Promise<PaymentConfirmationResult> {
+export type ConfirmOrderPaymentOptions = {
+  scheduleBackground?: (promise: Promise<unknown>) => void;
+};
+
+export async function confirmOrderPayment(database: D1Database, orderId: number, options: ConfirmOrderPaymentOptions = {}): Promise<PaymentConfirmationResult> {
   const db = createDrizzleDb(database);
   const [record] = await db.select({ status: order.status, paymentStatus: order.paymentStatus, amount: order.amount, discountCodeId: order.discountCodeId, fulfillmentSource: order.fulfillmentSourceSnapshot, deliveryType: order.deliveryTypeSnapshot, productSkuId: order.productSkuId, quantity: order.quantity }).from(order).where(eq(order.id, orderId)).limit(1);
   if (!record) fail("ORDER_NOT_FOUND");
   if (record.paymentStatus === "PAID") {
     if (record.fulfillmentSource === "SUPPLIER") {
       const supplierTask = await createSupplierOrder(database, orderId);
-      if (supplierTask?.id) await processSupplierOrder(database, supplierTask.id);
+      if (supplierTask?.id && !["supplied", "refunded"].includes(supplierTask.state)) {
+        if (options.scheduleBackground) {
+          options.scheduleBackground(
+            processSupplierOrder(database, supplierTask.id).catch((cause) =>
+              reportUnexpectedServerError("supplier-order-background", cause, { orderId, supplierOrderId: supplierTask.id }),
+            ),
+          );
+        } else {
+          await processSupplierOrder(database, supplierTask.id);
+        }
+      }
     }
     const delivery = await deliverPaidOrder(database, orderId);
     return { outcome: delivery.status === "FAILED" ? "DELIVERY_FAILED" : "ALREADY_PAID", deliveryError: delivery.errorCode };
@@ -282,22 +297,30 @@ export async function confirmOrderPayment(database: D1Database, orderId: number)
       }
       return { outcome: "DELIVERY_FAILED", deliveryError: "SUPPLIER_ORDER_CREATE_FAILED" };
     }
-    const supplierResult = await processSupplierOrder(database, supplierTask.id);
-    if (supplierResult.status === "failed") {
-      // A zero-value supplier order has no payment to protect. If purchase
-      // failed before an upstream order was created, undo the local payment
-      // state instead of reporting a successful order with no upstream order.
-      if (record.amount === 0) {
-        const [currentTask] = await db.select({ upstreamOrderId: supplierOrder.upstreamOrderId }).from(supplierOrder).where(eq(supplierOrder.id, supplierTask.id)).limit(1);
-        if (!currentTask?.upstreamOrderId) {
-          const rollbackAt = Date.now();
-          await database.batch([
-            database.prepare("DELETE FROM supplierOrder WHERE id = ? AND upstreamOrderId IS NULL AND (leaseUntil IS NULL OR leaseUntil <= ?)").bind(supplierTask.id, rollbackAt),
-            database.prepare("UPDATE `order` SET status = 'PENDING', paymentStatus = 'UNPAID', paidAt = NULL, updatedAt = ? WHERE id = ? AND amount = 0 AND paymentStatus = 'PAID' AND (SELECT changes()) = 1").bind(rollbackAt, orderId),
-          ]);
+    if (record.amount > 0 && options.scheduleBackground) {
+      options.scheduleBackground(
+        processSupplierOrder(database, supplierTask.id).catch((cause) =>
+          reportUnexpectedServerError("supplier-order-background", cause, { orderId, supplierOrderId: supplierTask.id }),
+        ),
+      );
+    } else {
+      const supplierResult = await processSupplierOrder(database, supplierTask.id);
+      if (supplierResult.status === "failed") {
+        // A zero-value supplier order has no payment to protect. If purchase
+        // failed before an upstream order was created, undo the local payment
+        // state instead of reporting a successful order with no upstream order.
+        if (record.amount === 0) {
+          const [currentTask] = await db.select({ upstreamOrderId: supplierOrder.upstreamOrderId }).from(supplierOrder).where(eq(supplierOrder.id, supplierTask.id)).limit(1);
+          if (!currentTask?.upstreamOrderId) {
+            const rollbackAt = Date.now();
+            await database.batch([
+              database.prepare("DELETE FROM supplierOrder WHERE id = ? AND upstreamOrderId IS NULL AND (leaseUntil IS NULL OR leaseUntil <= ?)").bind(supplierTask.id, rollbackAt),
+              database.prepare("UPDATE `order` SET status = 'PENDING', paymentStatus = 'UNPAID', paidAt = NULL, updatedAt = ? WHERE id = ? AND amount = 0 AND paymentStatus = 'PAID' AND (SELECT changes()) = 1").bind(rollbackAt, orderId),
+            ]);
+          }
         }
+        return { outcome: "DELIVERY_FAILED", deliveryError: supplierResult.errorCode };
       }
-      return { outcome: "DELIVERY_FAILED", deliveryError: supplierResult.errorCode };
     }
   }
   const delivery = await deliverPaidOrder(database, orderId);

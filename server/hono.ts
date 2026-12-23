@@ -15,6 +15,15 @@ import { siteSetting } from "@/database/drizzle/schema";
 import { env } from "./env";
 import { handleDujiaoSupplierCallback } from "./supplier/callback";
 
+function getWaitUntil(context: Context): ((promise: Promise<unknown>) => void) | undefined {
+  try {
+    const executionCtx = context.executionCtx;
+    return (promise) => executionCtx.waitUntil(promise);
+  } catch {
+    return undefined;
+  }
+}
+
 function getApp() {
   const app = new Hono<{ Bindings: Record<string, unknown> & { DB: D1Database } }>();
   app.onError(async (error, context) => {
@@ -40,7 +49,7 @@ function getApp() {
         throw cause;
       }
       const instanceKey = useInstance ? context.req.param("instanceKey") : undefined;
-      const result = await new PaymentCallbackService(context.env.DB, context.env).handle(provider as PaymentProviderKind, { payload, rawBody, rawBodyBytes, headers: context.req.raw.headers }, instanceKey);
+      const result = await new PaymentCallbackService(context.env.DB, context.env, getWaitUntil(context)).handle(provider as PaymentProviderKind, { payload, rawBody, rawBodyBytes, headers: context.req.raw.headers }, instanceKey);
       return context.body(result.body, result.status as 200 | 400, { "content-type": result.contentType });
     };
     if (provider === "ALIPAY" || provider === "EPAY") {

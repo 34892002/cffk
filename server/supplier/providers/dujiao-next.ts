@@ -2,7 +2,7 @@ import { z } from "zod";
 import { SupplierDomainError } from "../error";
 import { decimalToMinor } from "../money";
 import type { SupplierPurchaseResult } from "../schema";
-import { supplierFetchJson } from "./http";
+import { CATALOG_REQUEST_TIMEOUT_MS, supplierFetchJson } from "./http";
 import { signDujiaoNextRequest } from "./signatures";
 import type { SupplierAdapter, SupplierProduct, SupplierSku } from "./types";
 
@@ -95,7 +95,7 @@ export class DujiaoNextAdapter implements SupplierAdapter {
 		if (input.updatedAfter) query.set("updated_after", input.updatedAfter);
 		if (input.includeInactive) query.set("include_inactive", "true");
 		const categories = await this.categories();
-		const body = await this.requestWithRetry("GET", `/api/v1/upstream/products?${query}`);
+		const body = await this.requestWithRetry("GET", `/api/v1/upstream/products?${query}`, undefined, { timeoutMs: CATALOG_REQUEST_TIMEOUT_MS });
 		const parsed = parseSuccess(body, productListSchema);
 		return {
 			total: parsed.total,
@@ -302,11 +302,11 @@ export class DujiaoNextAdapter implements SupplierAdapter {
 		return this.categoriesPromise;
 	}
 
-	private async requestWithRetry(method: string, path: string, value?: unknown) {
+	private async requestWithRetry(method: string, path: string, value?: unknown, options?: { timeoutMs?: number }) {
 		let lastError: unknown;
 		for (let attempt = 0; attempt < 3; attempt += 1) {
 			try {
-				return await this.request(method, path, value);
+				return await this.request(method, path, value, options);
 			} catch (error) {
 				lastError = error;
 				if (!(error instanceof SupplierDomainError) || !isRetryable(error) || attempt === 2) throw error;
@@ -316,7 +316,7 @@ export class DujiaoNextAdapter implements SupplierAdapter {
 		throw lastError;
 	}
 
-	private async request(method: string, path: string, value?: unknown) {
+	private async request(method: string, path: string, value?: unknown, options?: { timeoutMs?: number }) {
 		const rawBody = value === undefined ? "" : JSON.stringify(value);
 		const signPath = path.split("?")[0] ?? path;
 		const timestamp = String(
@@ -343,7 +343,7 @@ export class DujiaoNextAdapter implements SupplierAdapter {
 					},
 					body: value === undefined ? undefined : rawBody,
 				},
-				{ validateDestination: !this.input.fetcher },
+				{ validateDestination: !this.input.fetcher, timeoutMs: options?.timeoutMs },
 			);
 		} catch (cause) {
 			console.error("[supplier][dujiao_next] request failed", {
@@ -359,11 +359,12 @@ export class DujiaoNextAdapter implements SupplierAdapter {
 		const { status, body } = response;
 		if (status !== 200) {
 			console.error("[supplier][dujiao_next] non-200 response", { method, path: signPath, status, body });
-			throw providerError(body);
+			throw providerError(body, status);
 		}
 		if (isRecord(body) && body.status_code !== undefined && String(body.status_code) !== "200") {
 			console.error("[supplier][dujiao_next] upstream business error", { method, path: signPath, status, body });
-			throw providerError(body);
+			const parsedStatus = Number(body.status_code);
+			throw providerError(body, Number.isFinite(parsedStatus) ? parsedStatus : status);
 		}
 		return body;
 	}
@@ -399,6 +400,7 @@ function parseSuccess<T extends z.ZodTypeAny>(body: unknown, schema: T): z.outpu
 			envelope.data.error_code ?? "supplier_request_failed",
 			502,
 			envelope.data.error_message ?? "Supplier request failed",
+			"rejected",
 		);
 	}
 	const candidate = isRecord(body) && (isRecord(body.data) || Array.isArray(body.data)) ? body.data : body;
@@ -409,6 +411,7 @@ function parseSuccess<T extends z.ZodTypeAny>(body: unknown, schema: T): z.outpu
 			"invalid_supplier_response",
 			502,
 			`独角 Next 返回的数据格式无法识别：${details}`,
+			"rejected",
 		);
 	}
 	return parsed.data;
@@ -422,17 +425,28 @@ function isRetryable(error: SupplierDomainError) {
 	return error.status === 429 || /429|rate|limit|频率|限流|网关|gateway/i.test(`${error.code} ${error.message}`) || error.status >= 500;
 }
 
-function providerError(body: unknown) {
+function providerError(body: unknown, httpStatus?: number) {
 	const parsed = z
 		.object({ error_code: z.string().optional(), error_message: z.string().optional(), status_code: z.union([z.number(), z.string()]).optional(), msg: z.string().optional() })
 		.safeParse(body);
 	const message = parsed.success ? (parsed.data.error_message ?? parsed.data.msg ?? "Supplier request failed") : "Supplier request failed";
-	const code = parsed.success ? (parsed.data.error_code ?? `supplier_status_${parsed.data.status_code ?? "unknown"}`) : "supplier_request_failed";
-	return new SupplierDomainError(
-		/429|rate|limit|频率|限流/i.test(`${code} ${message}`) ? "supplier_rate_limited" : code,
-		502,
-		message,
-	);
+	const rawCode = parsed.success ? (parsed.data.error_code ?? `supplier_status_${parsed.data.status_code ?? httpStatus ?? "unknown"}`) : "supplier_request_failed";
+	const code = /429|rate|limit|频率|限流/i.test(`${rawCode} ${message}`) ? "supplier_rate_limited" : rawCode;
+	const failureKind = code === "order_in_progress"
+		? "uncertain" as const
+		: code === "supplier_rate_limited"
+			? "rejected" as const
+			: httpStatus !== undefined && httpStatus >= 500
+				? "uncertain" as const
+				: httpStatus !== undefined && (httpStatus === 200 || (httpStatus >= 400 && httpStatus < 500))
+					? "rejected" as const
+					: "uncertain" as const;
+	const status = code === "supplier_rate_limited"
+		? 429
+		: httpStatus !== undefined && httpStatus >= 400 && httpStatus < 500
+			? httpStatus
+			: 502;
+	return new SupplierDomainError(code, status, message, failureKind);
 }
 
 function notFound() {

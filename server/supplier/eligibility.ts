@@ -180,6 +180,8 @@ export async function assertSupplierSkuOrderable(database: D1Database, productSk
         adapter.testConnection(),
         adapter.getSku(binding.upstreamProductId, binding.upstreamSkuId),
       ]);
+      const syncedAt = new Date();
+      await db.update(supplierAccount).set({ balanceMinor: connection.balance.amountMinor, balanceSyncedAt: syncedAt, updatedAt: syncedAt }).where(eq(supplierAccount.id, account.id));
       if (!remoteSku.active) appError("SUPPLIER_SKU_UNAVAILABLE");
       if (remoteSku.stockQuantity < quantity) appError("SUPPLIER_STOCK_NOT_ENOUGH");
       const context = remoteSku.purchaseContext

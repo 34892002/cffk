@@ -77,7 +77,11 @@ function orderAccess(ownerUserId: string | null, email?: string) {
 }
 
 export class PaymentFlowService {
-  constructor(private readonly database: D1Database, private readonly runtime: Record<string, unknown> = {}) {}
+  constructor(
+    private readonly database: D1Database,
+    private readonly runtime: Record<string, unknown> = {},
+    private readonly waitUntil?: (promise: Promise<unknown>) => void,
+  ) {}
 
   async create(input: PaymentCreateInput, ownerUserId: string | null, locale?: StorefrontLocale, clientIp?: string | null): Promise<PaymentCreateResult> {
     const provider = await getEnabledPaymentProviderById(this.database, input.paymentProviderId);
@@ -183,7 +187,9 @@ export class PaymentFlowService {
     const attempt = paymentAttemptId ? await repository.findAttempt(paymentAttemptId) : null;
     if (paymentAttemptId && (!attempt || attempt.orderId !== record.id)) appError("PAYMENT_CALLBACK_INVALID");
     const duplicatePayment = Boolean(paymentAttemptId && attempt?.status !== "PAID" && await repository.hasOtherPaidAttempt(record.id, paymentAttemptId));
-    const result = await confirmOrderPayment(this.database, record.id);
+    const result = await confirmOrderPayment(this.database, record.id, {
+      scheduleBackground: source === "CALLBACK" || source === "QUERY" ? this.waitUntil : undefined,
+    });
     if (paymentAttemptId && result.outcome !== "NOT_PAYABLE") await repository.markAttemptPaid(paymentAttemptId);
 
     let outcome = result.outcome;

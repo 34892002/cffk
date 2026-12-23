@@ -5,6 +5,7 @@ import type { StorefrontLocale } from "@/lib/i18n/locale";
 
 export type TelefuncContext = {
   env?: Record<string, unknown> & { DB?: D1Database };
+  ctx?: { waitUntil(promise: Promise<unknown>): void };
   user?: { id: string } | null;
   isAdmin?: boolean;
   clientIp?: string | null;

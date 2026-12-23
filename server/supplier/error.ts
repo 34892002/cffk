@@ -1,17 +1,44 @@
+export type SupplierFailureKind = "rejected" | "uncertain" | "duplicate";
+
 export class SupplierDomainError extends Error {
   readonly code: string;
   readonly status: number;
+  readonly failureKind: SupplierFailureKind;
 
-  constructor(code: string, status: number, message: string) {
+  constructor(code: string, status: number, message: string, failureKind: SupplierFailureKind = "uncertain") {
     super(message);
     this.name = "SupplierDomainError";
     this.code = code;
     this.status = status;
+    this.failureKind = failureKind;
   }
 }
 
-export function supplierError(code: string, status: number, message: string): SupplierDomainError {
-  return new SupplierDomainError(code, status, message);
+export function supplierError(
+  code: string,
+  status: number,
+  message: string,
+  failureKind: SupplierFailureKind = "uncertain",
+): SupplierDomainError {
+  return new SupplierDomainError(code, status, message, failureKind);
+}
+
+export function isDefinitiveSupplierRejection(cause: unknown): boolean {
+  return cause instanceof SupplierDomainError && cause.failureKind === "rejected";
+}
+
+export function sanitizeSupplierErrorMessage(cause: unknown, fallbackCode: string): string {
+  const raw = cause instanceof Error ? cause.message : typeof cause === "string" ? cause : fallbackCode;
+  const cleaned = raw
+    .replace(/<[^>]*>/g, "")
+    .replace(/(?:https?:)?\/\/[^\s"'<>()[\]\\]+/gi, "[url]")
+    .replace(/\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?\b/g, "[host]")
+    .replace(/\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}(?::\d{1,5})?\b/gi, "[host]")
+    .replace(/[A-Za-z0-9+/=_-]{32,}/g, "[token]")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 255);
+  return cleaned || fallbackCode;
 }
 
 /**

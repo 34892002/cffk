@@ -13,7 +13,11 @@ export function paymentCallbackResponse(ok: boolean) {
 }
 
 export class PaymentCallbackService {
-  constructor(private readonly database: D1Database, private readonly runtime: Record<string, unknown> = {}) {}
+  constructor(
+    private readonly database: D1Database,
+    private readonly runtime: Record<string, unknown> = {},
+    private readonly waitUntil?: (promise: Promise<unknown>) => void,
+  ) {}
 
   async handle(provider: PaymentProviderKind, input: { payload: Record<string, string>; rawBody?: string; rawBodyBytes?: Uint8Array; headers?: Headers }, instanceKey?: string) {
     const logs = new PaymentLogService(this.database);
@@ -68,7 +72,7 @@ export class PaymentCallbackService {
     const orderNo = result.orderNo;
 
     try {
-      const outcome = await new PaymentFlowService(this.database, this.runtime).confirm(orderNo, "CALLBACK", result.amount, attempt!.id);
+      const outcome = await new PaymentFlowService(this.database, this.runtime, this.waitUntil).confirm(orderNo, "CALLBACK", result.amount, attempt!.id);
       if (outcome === "NOT_PAYABLE") {
         await logs.writeBestEffort({ orderId: record.id, provider, orderNo, paymentOrderNo: result.paymentOrderNo, eventType: "NOTIFY", verifyStatus: "FAILED", message: "PAYMENT_CALLBACK_NOT_PAYABLE", payload: input.payload });
         return this.response(provider, false, input);

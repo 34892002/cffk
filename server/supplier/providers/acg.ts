@@ -2,9 +2,9 @@ import { z } from "zod";
 import { SupplierDomainError } from "../error";
 import { decimalToMinor } from "../money";
 import type { SupplierPurchaseResult } from "../schema";
-import { supplierFetchJson } from "./http";
+import { CATALOG_REQUEST_TIMEOUT_MS, supplierFetchJson } from "./http";
 import { signAcgForm } from "./signatures";
-import type { SupplierAdapter, SupplierProduct, SupplierPurchaseContext } from "./types";
+import type { SupplierAdapter, SupplierProduct, SupplierPurchaseContext, SupplierRequestLookupResult } from "./types";
 
 
 const widgetItemSchema = z.object({ name: z.string(), value: z.unknown().optional() });
@@ -42,7 +42,7 @@ export class AcgAdapter implements SupplierAdapter {
   }
 
   async listProducts(input: { page: number; pageSize: number }) {
-    const data = z.array(categorySchema).parse(await this.request("/shared/commodity/items"));
+    const data = z.array(categorySchema).parse(await this.request("/shared/commodity/items", {}, { timeoutMs: CATALOG_REQUEST_TIMEOUT_MS }));
     const products = await Promise.all(flattenItems(data).map(async (item) => {
       // The list endpoint omits category_factory. Enrich each item from the
       // detail endpoint so imported category SKUs get their real costs.
@@ -92,18 +92,58 @@ export class AcgAdapter implements SupplierAdapter {
     const context = input.purchaseContext ?? {};
     const widget = context.widget ?? {};
     const skuFields = context.sku ? Object.fromEntries(Object.entries(context.sku).map(([key, value]) => [`sku[${key}]`, value])) : {};
-    const data = z.object({ tradeNo: z.union([z.string(), z.number()]).optional(), trade_no: z.union([z.string(), z.number()]).optional(), amount: z.union([z.string(), z.number()]).optional(), secret: z.string().nullable().optional(), stock: z.union([z.string(), z.number()]).optional() }).parse(await this.request("/shared/commodity/trade", { shared_code: context.code ?? input.skuId, num: String(input.quantity), request_no: input.requestNo, contact: input.callbackUrl || "cffk", device: "0", ...(context.race ? { race: context.race } : {}), ...(context.cardId ? { card_id: String(context.cardId) } : {}), ...skuFields, ...widget }));
+    let rawData: unknown;
+    try {
+      rawData = await this.request("/shared/commodity/trade", { shared_code: context.code ?? input.skuId, num: String(input.quantity), request_no: input.requestNo, contact: input.callbackUrl || "cffk", device: "0", ...(context.race ? { race: context.race } : {}), ...(context.cardId ? { card_id: String(context.cardId) } : {}), ...skuFields, ...widget });
+    } catch (cause) {
+      if (cause instanceof SupplierDomainError && cause.failureKind === "duplicate") {
+        const lookup = await this.queryByRequestNo({ requestNo: input.requestNo, purchaseContext: input.purchaseContext });
+        if (lookup.status === "supplied" || lookup.status === "processing") return lookup;
+        return { status: "uncertain", upstreamOrderId: null, errorCode: "supplier_duplicate_request" };
+      }
+      throw cause;
+    }
+    const data = z.object({ tradeNo: z.union([z.string(), z.number()]).optional(), trade_no: z.union([z.string(), z.number()]).optional(), amount: z.union([z.string(), z.number()]).optional(), secret: z.string().nullable().optional(), delivery_status: z.union([z.string(), z.number()]).nullable().optional(), stock: z.union([z.string(), z.number()]).optional() }).parse(rawData);
     const rawOrderId = data.tradeNo ?? data.trade_no;
     const upstreamOrderId = rawOrderId !== undefined && String(rawOrderId).trim() !== "" ? String(rawOrderId).trim() : undefined;
-    if (!upstreamOrderId) throw new SupplierDomainError("supplier_order_id_missing", 502, "ACG did not return a trade number");
-    const cards = parseCards(data.secret ?? "", input.purchaseContext?.deliveryWay);
+    if (!upstreamOrderId) throw new SupplierDomainError("supplier_order_id_missing", 502, "ACG did not return a trade number", "uncertain");
+    const cards = parseCards(data.secret ?? "", input.purchaseContext?.deliveryWay, data.delivery_status);
+    return cards.length ? { status: "supplied", upstreamOrderId, cards } : { status: "processing", upstreamOrderId };
+  }
+
+  async queryByRequestNo(input: { requestNo: string; purchaseContext?: SupplierPurchaseContext }): Promise<SupplierRequestLookupResult> {
+    if (!/^[A-Za-z0-9]{1,32}$/.test(input.requestNo)) return { status: "unsupported" };
+    let rawData: unknown;
+    try {
+      rawData = await this.request("/shared/commodity/queryByRequest", { request_no: input.requestNo }, { allowNotFound: true });
+    } catch (cause) {
+      if (cause instanceof SupplierDomainError && cause.code === "acg_request_failed" && cause.failureKind === "rejected" && /不存在|not found|路由|route|404/i.test(cause.message)) {
+        return { status: "unsupported" };
+      }
+      throw cause;
+    }
+    if (rawData === null) return { status: "unsupported" };
+    const data = z.object({
+      found: z.boolean(),
+      trade_no: z.union([z.string(), z.number()]).optional(),
+      tradeNo: z.union([z.string(), z.number()]).optional(),
+      secret: z.string().nullable().optional(),
+      status: z.union([z.string(), z.number()]).optional(),
+      delivery_status: z.union([z.string(), z.number()]).nullable().optional(),
+    }).parse(rawData);
+    if (!data.found) return { status: "not_found" };
+    if (Number(data.status ?? 1) !== 1) return { status: "unsupported" };
+    const rawOrderId = data.trade_no ?? data.tradeNo;
+    const upstreamOrderId = rawOrderId !== undefined && String(rawOrderId).trim() !== "" ? String(rawOrderId).trim() : undefined;
+    if (!upstreamOrderId) throw new SupplierDomainError("supplier_order_id_missing", 502, "ACG did not return a trade number", "uncertain");
+    const cards = parseCards(data.secret ?? "", input.purchaseContext?.deliveryWay, data.delivery_status);
     return cards.length ? { status: "supplied", upstreamOrderId, cards } : { status: "processing", upstreamOrderId };
   }
 
   async reconcileOrder(input: { upstreamOrderId: string | null; skuId: string; quantity: number; requestNo: string; callbackUrl: string; traceId: string; purchaseContext?: SupplierPurchaseContext }): Promise<SupplierPurchaseResult> {
     if (!input.upstreamOrderId) return { status: "uncertain", upstreamOrderId: null, errorCode: "acg_order_id_missing" };
-    const data = z.object({ secret: z.string().nullable().optional(), status: z.union([z.string(), z.number()]).optional() }).parse(await this.request("/shared/commodity/query", { tradeNo: input.upstreamOrderId }));
-    const cards = parseCards(data.secret ?? "", input.purchaseContext?.deliveryWay);
+    const data = z.object({ secret: z.string().nullable().optional(), status: z.union([z.string(), z.number()]).optional(), delivery_status: z.union([z.string(), z.number()]).nullable().optional() }).parse(await this.request("/shared/commodity/query", { tradeNo: input.upstreamOrderId }));
+    const cards = parseCards(data.secret ?? "", input.purchaseContext?.deliveryWay, data.delivery_status);
     if (cards.length) return { status: "supplied", upstreamOrderId: input.upstreamOrderId, cards };
     return { status: "processing", upstreamOrderId: input.upstreamOrderId };
   }
@@ -152,13 +192,26 @@ export class AcgAdapter implements SupplierAdapter {
     return { id: code, name: value.name, description: value.description || value.introduce || "", imageUrls: image ? [resolveImageUrl(image, this.input.baseUrl)] : [], categoryNames: [], active, skus };
   }
 
-  private async request(path: string, data: Record<string, string> = {}) {
+  private async request(path: string, data: Record<string, string> = {}, options: { timeoutMs?: number; allowNotFound?: boolean } = {}) {
     const requestData = { app_id: this.input.apiId, ...data };
     const form = new URLSearchParams(requestData);
     form.set("sign", signAcgForm(requestData, this.input.appKey));
-    const { status, body } = await supplierFetchJson(this.input.fetcher ?? fetch, `${this.input.baseUrl}${path}`, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" }, body: form.toString() }, { validateDestination: !this.input.fetcher });
+    const { status, body } = await supplierFetchJson(this.input.fetcher ?? fetch, `${this.input.baseUrl}${path}`, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" }, body: form.toString() }, { validateDestination: !this.input.fetcher, ...options });
+    if (options.allowNotFound && (status === 404 || status === 405)) return null;
+    if (status >= 500) {
+      const rawMsg = body && typeof body === "object" && "msg" in body && typeof (body as { msg?: unknown }).msg === "string" ? (body as { msg: string }).msg : "ACG request failed";
+      const message = rawMsg.trim().slice(0, 512) || "ACG request failed";
+      console.error("[supplier][acg] upstream request failed", { path, status, request: data, response: body });
+      throw new SupplierDomainError("acg_request_failed", status, message, "uncertain");
+    }
+    if (status !== 200) {
+      const rawMsg = body && typeof body === "object" && "msg" in body && typeof (body as { msg?: unknown }).msg === "string" ? (body as { msg: string }).msg : "ACG request failed";
+      const message = rawMsg.trim().slice(0, 512) || "ACG request failed";
+      console.error("[supplier][acg] upstream request failed", { path, status, request: data, response: body });
+      throw new SupplierDomainError("acg_request_failed", 502, message, "rejected");
+    }
     const envelope = z.object({ code: z.union([z.string(), z.number()]), msg: z.string().optional(), data: z.unknown().optional() }).parse(body);
-    if (status !== 200 || Number(envelope.code) !== 200) {
+    if (Number(envelope.code) !== 200) {
       const message = (envelope.msg ?? "ACG request failed").trim().slice(0, 512);
       console.error("[supplier][acg] upstream request failed", {
         path,
@@ -166,7 +219,10 @@ export class AcgAdapter implements SupplierAdapter {
         request: data,
         response: body,
       });
-      throw new SupplierDomainError("acg_request_failed", 502, message);
+      if (/request\s+id\s+already\s+exists/i.test(message)) {
+        throw new SupplierDomainError("supplier_duplicate_request", 502, message, "duplicate");
+      }
+      throw new SupplierDomainError("acg_request_failed", 502, message, "rejected");
     }
     return envelope.data;
   }
@@ -285,11 +341,12 @@ function normalizeStock(value: string | number | null | undefined) {
   throw new SupplierDomainError("invalid_supplier_response", 502, "Supplier returned invalid stock");
 }
 
-function parseCards(value: string, deliveryWay?: number) {
+function parseCards(value: string, deliveryWay?: number, deliveryStatus?: string | number | null) {
+  if (deliveryStatus !== undefined && deliveryStatus !== null && Number(deliveryStatus) === 0) return [];
   const cards = value.split(/\r?\n/).map((item) => item.trim()).filter(Boolean);
   // ACG may put a human-delivery waiting message in `secret`. It is not
   // customer delivery content and must remain pending until query returns it.
   if (deliveryWay === 0 && cards.length === 1 && /(等待|人工|发货|处理中|处理|稍后|联系)/.test(cards[0])) return [];
-  if (cards.length > 10_000 || cards.some((card) => card.length > 64_000)) throw new SupplierDomainError("invalid_supplier_response", 502, "Supplier returned invalid fulfillment");
+  if (cards.length > 10_000 || cards.some((card) => card.length > 64_000)) throw new SupplierDomainError("invalid_supplier_response", 502, "Supplier returned invalid fulfillment", "uncertain");
   return cards;
 }
