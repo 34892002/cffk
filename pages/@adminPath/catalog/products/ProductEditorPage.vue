@@ -22,18 +22,6 @@
           <FieldSeparator />
           <FieldSet class="gap-4"><FieldLegend>购买须知</FieldLegend><VeeField v-slot="{ componentField }" name="purchaseNote"><Field><Textarea v-bind="componentField" rows="3" placeholder="例如：虚拟商品售出后不支持退款，请确认商品信息后购买" aria-label="购买须知" /></Field></VeeField></FieldSet>
           <FieldSeparator />
-          <FieldSet class="gap-4">
-            <FieldLegend>商品弹窗公告（选填）</FieldLegend>
-            <FieldDescription>每次进入该商品详情页都会弹窗提醒买家，且必须点击确认按钮才能关闭。留空则不弹窗；支持按上方编辑语言维护译文。</FieldDescription>
-            <Field v-show="editorLocale === 'zh-CN'">
-              <ProductRichTextEditor :model-value="values.popupNotice" compact placeholder="填写每次进入商品页时需强提醒买家的内容..." @update:model-value="setFieldValue('popupNotice', $event)" />
-            </Field>
-            <Field v-show="editorLocale !== 'zh-CN'">
-              <FieldLabel>商品弹窗公告（{{ localeLabel(editorLocale) }}）</FieldLabel>
-              <ProductRichTextEditor :model-value="activeTranslation.popupNotice" compact placeholder="留空则使用简体中文公告" @update:model-value="activeTranslation.popupNotice = $event" />
-            </Field>
-          </FieldSet>
-          <FieldSeparator />
           <FieldSet v-if="isSupplierProduct" class="gap-2">
             <FieldLegend>履约方式</FieldLegend>
             <FieldDescription>供应商履约。供应商绑定、远程库存和成本限制由供应商管理模块维护。供应商商品的 SKU 由供应商同步，不能在此新增。</FieldDescription>
@@ -112,6 +100,17 @@
               </div>
               <Button type="button" variant="outline" size="sm" :disabled="saving" @click="paymentChannelsDialogOpen = true">配置收款渠道</Button>
             </FieldSet>
+            <FieldSeparator />
+            <FieldSet class="gap-3">
+              <FieldLegend>商品弹窗公告</FieldLegend>
+              <FieldDescription>每次进入商品详情页都会弹窗提醒买家，且必须点击确认按钮才能关闭；留空则不弹窗。</FieldDescription>
+              <div v-if="popupNoticeConfigured" class="flex flex-col gap-1.5 rounded-md border p-3">
+                <p class="text-sm font-medium">{{ popupNoticeSummary }}</p>
+                <p v-if="popupNoticeExcerpt" class="line-clamp-2 text-xs text-muted-foreground">{{ popupNoticeExcerpt }}</p>
+              </div>
+              <p v-else class="rounded-md border border-dashed p-3 text-xs text-muted-foreground">尚未配置商品弹窗公告。</p>
+              <Button type="button" variant="outline" size="sm" :disabled="saving" @click="popupNoticeDialogOpen = true">{{ popupNoticeConfigured ? "编辑弹窗公告" : "配置弹窗公告" }}</Button>
+            </FieldSet>
           </FieldGroup>
         </aside>
       </div>
@@ -121,6 +120,13 @@
     <MediaPickerDialog v-model:open="mediaPickerOpen" @select="setFieldValue('coverImage', $event)" />
     <ProductCustomFieldsDialog v-model="customFields" v-model:open="customFieldsDialogOpen" />
     <ProductPaymentChannelsDialog v-model="paymentProviderIds" v-model:open="paymentChannelsDialogOpen" :options="paymentProviderOptions" />
+    <ProductPopupNoticeDialog
+      v-model:open="popupNoticeDialogOpen"
+      :popup-notice="values.popupNotice"
+      :translations="popupNoticeTranslations"
+      :initial-locale="editorLocale"
+      @save="applyPopupNotice"
+    />
     <ProductSkuPricingDialog
       v-model:open="skuPricingDialogOpen"
       :sku-name="activePricingSku?.name ?? ''"
@@ -179,8 +185,9 @@ import { onGetPaymentProviders } from "@/server/payment/admin.telefunc";
 import ProductRichTextEditor from "./ProductRichTextEditor.vue";
 import ProductCustomFieldsDialog from "./ProductCustomFieldsDialog.vue";
 import ProductPaymentChannelsDialog, { type PaymentChannelOption } from "./ProductPaymentChannelsDialog.vue";
+import ProductPopupNoticeDialog, { type ProductPopupNoticePayload } from "./ProductPopupNoticeDialog.vue";
 import ProductSkuPricingDialog from "./ProductSkuPricingDialog.vue";
-import { defaultProductForm, formToSaveInput, productDetailToForm, productFormSchema, slugifyProductName, type ProductDeliveryType, type ProductForm } from "./product-form";
+import { defaultProductForm, extractRichTextPlainText, formToSaveInput, hasVisibleRichTextContent, productDetailToForm, productFormSchema, slugifyProductName, type ProductDeliveryType, type ProductForm } from "./product-form";
 
 const props = defineProps<{ productId?: number }>();
 const pageContext = usePageContext();
@@ -200,6 +207,7 @@ const customFieldsDialogOpen = ref(false);
 const paymentProviderIds = ref<number[] | null>(null);
 const paymentProviderOptions = ref<PaymentChannelOption[]>([]);
 const paymentChannelsDialogOpen = ref(false);
+const popupNoticeDialogOpen = ref(false);
 const saving = ref(false); const loading = ref(false); const mediaPickerOpen = ref(false); const slugTouched = ref(Boolean(props.productId));
 const { values, handleSubmit, resetForm, setFieldValue } = useForm<ProductForm>({ validationSchema: toTypedSchema(productFormSchema), initialValues: defaultProductForm(), keepValuesOnUnmount: true });
 const activeCategories = computed(() => categories.value.filter((item) => item.status === "ACTIVE"));
@@ -240,6 +248,30 @@ const translations = reactive<Record<"zh-TW" | "en-US", ProductTranslation>>({
 });
 const emptyTranslation: ProductTranslation = { name: "", subtitle: "", description: "", popupNotice: "" };
 const activeTranslation = computed(() => (editorLocale.value === "zh-CN" ? emptyTranslation : translations[editorLocale.value]));
+const popupNoticeTranslations = computed(() => ({ "zh-TW": translations["zh-TW"].popupNotice, "en-US": translations["en-US"].popupNotice }));
+const configuredPopupNoticeLocales = computed(() => localeOptions.filter((option) => hasVisibleRichTextContent(option.value === "zh-CN" ? values.popupNotice : translations[option.value].popupNotice)));
+const popupNoticeConfigured = computed(() => configuredPopupNoticeLocales.value.length > 0);
+const popupNoticeSummary = computed(() => `已配置（${configuredPopupNoticeLocales.value.map((option) => option.label).join("、")}）`);
+const popupNoticeExcerpt = computed(() => {
+  const activeHtml = editorLocale.value === "zh-CN" ? values.popupNotice : translations[editorLocale.value].popupNotice;
+  const firstConfiguredLocale = configuredPopupNoticeLocales.value[0]?.value;
+  const fallbackHtml = firstConfiguredLocale
+    ? (firstConfiguredLocale === "zh-CN" ? values.popupNotice : translations[firstConfiguredLocale].popupNotice)
+    : "";
+  const html = hasVisibleRichTextContent(activeHtml)
+    ? activeHtml
+    : hasVisibleRichTextContent(values.popupNotice)
+      ? values.popupNotice
+      : fallbackHtml;
+  const text = extractRichTextPlainText(html);
+  if (text) return text;
+  return /<img\b/i.test(html) ? "（仅包含图片内容）" : "";
+});
+function applyPopupNotice(payload: ProductPopupNoticePayload) {
+  setFieldValue("popupNotice", payload.popupNotice);
+  translations["zh-TW"].popupNotice = payload.translations["zh-TW"];
+  translations["en-US"].popupNotice = payload.translations["en-US"];
+}
 
 function localeLabel(locale: EditorLocale) { return localeOptions.find((item) => item.value === locale)?.label ?? locale; }
 function customFieldPreview(field: CustomFieldConfig, key: "label" | "placeholder") {

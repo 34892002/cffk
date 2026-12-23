@@ -23,6 +23,10 @@ import { getPublicCatalog, getPublicProductDetail } from "../../server/catalog/p
 import { maskDiscountError, previewDiscount } from "../../server/discount/service.ts";
 import { onExportMigrationData, onImportMigrationData } from "../../server/migration/admin.telefunc.ts";
 import { createOrder } from "../../server/order/service.ts";
+import {
+  extractRichTextPlainText,
+  hasVisibleRichTextContent,
+} from "@/pages/@adminPath/catalog/products/product-form";
 import { invalidateSiteSettings } from "../../server/site/public-settings.ts";
 import { captureErrorCode, captureRejectionCode } from "../helpers/assertions.ts";
 import { seedProduct, seedSiteSettings } from "../helpers/fixtures.ts";
@@ -483,6 +487,20 @@ describe("product popup notice", () => {
     });
     expect(detail.soldCount).toBeNull();
     expect(detail.skus[0]?.wholesaleTiers).toEqual([]);
+  });
+
+  test("extracts plain text and detects visible rich-text content for editor summaries", () => {
+    for (const empty of ["", null, undefined, "<p></p>", "<p><br></p>", "<p>&nbsp; </p>"]) {
+      expect(hasVisibleRichTextContent(empty)).toBe(false);
+      expect(extractRichTextPlainText(empty)).toBe("");
+    }
+
+    expect(hasVisibleRichTextContent('<p><img src="/media/proxy/a.png"></p>')).toBe(true);
+    expect(extractRichTextPlainText('<p><img src="/media/proxy/a.png"></p>')).toBe("");
+
+    const html = "<p>请先阅读 &amp; 确认</p><p>第二行 &lt;提示&gt;</p>";
+    expect(hasVisibleRichTextContent(html)).toBe(true);
+    expect(extractRichTextPlainText(html)).toBe("请先阅读 & 确认 第二行 <提示>");
   });
 });
 

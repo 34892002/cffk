@@ -35,6 +35,26 @@ export function slugifyProductName(value: string) {
   return slugify(value);
 }
 
+export function extractRichTextPlainText(html: string | null | undefined): string {
+  if (!html) return "";
+  return html
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function hasVisibleRichTextContent(html: string | null | undefined): boolean {
+  if (!html) return false;
+  if (/<img\b/i.test(html)) return true;
+  return extractRichTextPlainText(html).length > 0;
+}
+
 export function defaultProductForm(categoryId: number | null = null): ProductForm {
   return { categoryId: categoryId ?? 0, name: "", slug: "", subtitle: "", coverImage: "", description: "", manualDeliveryHint: "", purchaseNote: "", popupNotice: "", showSoldCount: true, status: "DRAFT", sort: 0 };
 }
