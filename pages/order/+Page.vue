@@ -96,6 +96,10 @@
                 <CardTitle class="min-w-0 truncate text-xl">{{ result.productName }}</CardTitle>
                 <p class="shrink-0 break-all text-right font-mono text-xs leading-5 text-muted-foreground">{{ result.orderNo }}</p>
               </div>
+              <div v-if="result.skuName" class="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+                <span>{{ messages.guestOrders.detail.sku }}</span>
+                <Badge variant="outline" class="font-normal">{{ result.skuName }}</Badge>
+              </div>
             </CardHeader>
             <CardContent class="flex min-h-0 flex-col gap-6 overflow-y-auto pt-6 text-sm">
               <dl class="grid grid-cols-2 gap-x-6 gap-y-5 sm:grid-cols-4">
@@ -361,7 +365,10 @@ async function submitRecovery(values: Record<string, unknown>, actions: { resetF
       code: String(values.recoveryCode ?? "").trim(),
     }), { notifyError: false });
     const recoveredOrders: LocalOrder[] = response.orders.map(order => ({
-      ...order,
+      orderNo: order.orderNo,
+      productName: order.productName,
+      ...(order.skuName ? { skuName: order.skuName } : {}),
+      amount: order.amount,
       createdAt: new Date(order.createdAt).toISOString(),
     }));
     if (!replaceLocalOrdersForEmail(email, recoveredOrders)) {

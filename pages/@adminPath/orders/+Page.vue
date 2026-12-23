@@ -22,7 +22,7 @@
         </div>
       </template>
       <template #cell-orderNo="{ row }"><span class="font-mono text-xs">{{ row.orderNo }}</span></template>
-      <template #cell-productName="{ value }"><span class="font-medium">{{ value }}</span></template>
+      <template #cell-productName="{ row }"><div class="flex flex-col gap-0.5"><span class="font-medium">{{ row.productName }}</span><span v-if="row.skuName" class="text-xs text-muted-foreground">{{ row.skuName }}</span></div></template>
       <template #cell-quantity="{ value }"><span>{{ value }}</span></template>
       <template #cell-deliveryType="{ value }"><span class="text-sm">{{ deliveryTypeLabel(value) }}</span></template>
       <template #cell-contactValue="{ value }"><span class="text-sm text-muted-foreground">{{ value || "-" }}</span></template>
@@ -63,6 +63,7 @@
                     <div class="min-w-0">
                       <dt class="text-xs text-muted-foreground">商品</dt>
                       <dd class="mt-1 wrap-break-word font-medium">{{ detail.order.productNameSnapshot }}</dd>
+                      <dd v-if="detail.order.productSkuNameSnapshot" class="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground"><span>规格</span><Badge variant="outline" class="font-normal">{{ detail.order.productSkuNameSnapshot }}</Badge></dd>
                     </div>
                     <div>
                       <dt class="text-xs text-muted-foreground">数量</dt>

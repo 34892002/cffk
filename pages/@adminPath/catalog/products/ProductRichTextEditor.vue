@@ -39,8 +39,8 @@
         <Button type="button" variant="ghost" size="sm" :class="htmlMode ? 'bg-accent text-accent-foreground' : ''" aria-label="HTML 源码" title="HTML 源码" @click="toggleHtmlMode">HTML</Button>
       </div>
     </div>
-    <Textarea v-if="htmlMode" v-model="htmlDraft" class="min-h-80 resize-y font-mono text-sm" aria-label="HTML 源码" @update:model-value="updateHtml" />
-    <EditorContent v-else :editor="editor" class="product-editor-content min-h-80 px-2 py-1" />
+    <Textarea v-if="htmlMode" v-model="htmlDraft" :class="compact ? 'min-h-48 resize-y font-mono text-sm' : 'min-h-80 resize-y font-mono text-sm'" aria-label="HTML 源码" @update:model-value="updateHtml" />
+    <EditorContent v-else :editor="editor" :class="['product-editor-content px-2 py-1', compact ? 'is-compact min-h-48' : 'min-h-80']" />
     <MediaPickerDialog v-model:open="pickerOpen" @select="insertImage" />
   </div>
 </template>
@@ -61,12 +61,12 @@ import { Separator } from "@/components/ui/separator";
 import { Textarea } from "@/components/ui/textarea";
 import MediaPickerDialog from "@/components/admin/MediaPickerDialog.vue";
 
-const props = defineProps<{ modelValue: string }>();
+const props = defineProps<{ modelValue: string; placeholder?: string; compact?: boolean }>();
 const emit = defineEmits<{ "update:modelValue": [value: string] }>();
 const pickerOpen = ref(false); const linkOpen = ref(false); const textColorOpen = ref(false); const highlightOpen = ref(false); const htmlMode = ref(false); const linkUrl = ref(""); const textColorValue = ref(""); const highlightValue = ref(""); const textColorFormat = ref<"hex" | "rgba">("hex"); const highlightFormat = ref<"hex" | "rgba">("hex"); const htmlDraft = ref(props.modelValue); const savedSelection = ref<{ from: number; to: number } | null>(null);
 const textColors = [{ value: "#111827", label: "深灰" }, { value: "#2563eb", label: "蓝色" }, { value: "#7c3aed", label: "紫色" }, { value: "#dc2626", label: "红色" }, { value: "#16a34a", label: "绿色" }, { value: "#ea580c", label: "橙色" }];
 const highlightColors = [{ value: "#fef08a", label: "黄色高亮" }, { value: "#bfdbfe", label: "蓝色高亮" }, { value: "#fecdd3", label: "粉色高亮" }, { value: "#bbf7d0", label: "绿色高亮" }, { value: "#e9d5ff", label: "紫色高亮" }];
-const editor = useEditor({ content: props.modelValue, extensions: [StarterKit, Link.configure({ openOnClick: false }), Image.configure({ allowBase64: false }), TextStyle, Color.configure({ types: ["textStyle"] }), Highlight.configure({ multicolor: true }), Placeholder.configure({ placeholder: "编辑商品详情..." })], onUpdate: ({ editor: instance }) => emit("update:modelValue", instance.getHTML()) });
+const editor = useEditor({ content: props.modelValue, extensions: [StarterKit, Link.configure({ openOnClick: false }), Image.configure({ allowBase64: false }), TextStyle, Color.configure({ types: ["textStyle"] }), Highlight.configure({ multicolor: true }), Placeholder.configure({ placeholder: props.placeholder ?? "编辑商品详情..." })], onUpdate: ({ editor: instance }) => emit("update:modelValue", instance.getHTML()) });
 const formatTools = [
   { label: "正文", icon: AlignLeftIcon, active: () => editor.value?.isActive("paragraph"), action: setParagraph },
   { label: "标题 1", icon: Heading1Icon, active: () => editor.value?.isActive("heading", { level: 1 }), action: () => setHeading(1) },
@@ -115,6 +115,7 @@ onBeforeUnmount(() => editor.value?.destroy());
 </script>
 <style>
 .product-editor-content .ProseMirror { min-height: 20rem; outline: none; }
+.product-editor-content.is-compact .ProseMirror { min-height: 12rem; }
 .product-editor-content .ProseMirror p { margin: 0.5rem 0; }
 .product-editor-content .ProseMirror h1 { margin: 1rem 0 0.5rem; font-size: 1.5rem; font-weight: 700; }
 .product-editor-content .ProseMirror h2 { margin: 1rem 0 0.5rem; font-size: 1.25rem; font-weight: 700; }

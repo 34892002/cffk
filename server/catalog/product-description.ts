@@ -101,13 +101,31 @@ const sanitizer = new xss.FilterXSS({
   },
 });
 
-export function sanitizeProductDescription(html: string): string | null {
-  if (typeof html !== "string" || html.length > PRODUCT_DESCRIPTION_LIMITS.rawHtml) appError("PRODUCT_DESCRIPTION_TOO_LONG");
+function sanitizeRichTextHtml(html: string, tooLongCode: string): string {
+  if (typeof html !== "string" || html.length > PRODUCT_DESCRIPTION_LIMITS.rawHtml) appError(tooLongCode);
   const output = sanitizer
     .process(html)
     // Drop images whose src was rejected; an empty <img> only renders a broken icon.
     .replace(/<img\b[^>]*>/gi, (tag) => (/\bsrc\s*=/i.test(tag) ? tag : ""))
     .trim();
-  if (output.length > PRODUCT_DESCRIPTION_LIMITS.cleanHtml) appError("PRODUCT_DESCRIPTION_TOO_LONG");
+  if (output.length > PRODUCT_DESCRIPTION_LIMITS.cleanHtml) appError(tooLongCode);
+  return output;
+}
+
+function hasVisibleRichTextContent(html: string): boolean {
+  if (/<img\b/i.test(html)) return true;
+  return html.replace(/<[^>]*>/g, "").replace(/&nbsp;/gi, " ").trim().length > 0;
+}
+
+export function sanitizeProductDescription(html: string): string | null {
+  const output = sanitizeRichTextHtml(html, "PRODUCT_DESCRIPTION_TOO_LONG");
   return output || null;
+}
+
+export function sanitizeProductPopupNotice(html: unknown): string | null {
+  if (html === undefined || html === null || html === "") return null;
+  if (typeof html !== "string") appError("PRODUCT_POPUP_NOTICE_INVALID");
+  const output = sanitizeRichTextHtml(html, "PRODUCT_POPUP_NOTICE_TOO_LONG");
+  if (!output || !hasVisibleRichTextContent(output)) return null;
+  return output;
 }

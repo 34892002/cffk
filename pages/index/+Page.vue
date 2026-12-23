@@ -2,7 +2,7 @@
   <main class="flex min-h-screen flex-col bg-muted/30">
     <header class="fixed inset-x-0 top-0 z-50 border-b bg-background/95 backdrop-blur">
       <div class="mx-auto flex min-h-16 max-w-6xl items-center justify-between gap-4 px-5">
-        <a href="/" class="flex min-w-0 items-center gap-2 font-semibold">
+        <a href="/" class="flex min-w-0 items-center gap-2 font-semibold" @click="onBrandClick">
           <img :src="brandLogoUrl" :alt="`${site.name} Logo`" class="size-9 shrink-0 rounded-md object-contain" />
           <span class="truncate">{{ site.name }}</span>
         </a>
@@ -45,7 +45,7 @@
           <p class="mt-1 text-sm text-muted-foreground">{{ query ? t(messages.storefront.relatedProducts, { count: visibleProducts.length }) : messages.storefront.fallbackSubtitle }}</p>
         </div>
         <div v-if="topCategories.length" class="flex max-w-full gap-2 overflow-x-auto pb-1 sm:justify-end" :aria-label="messages.storefront.categories">
-          <Button class="shrink-0 cursor-pointer" size="sm" :variant="selectedCategory === null ? 'default' : 'outline'" @click="selectedCategory = null">{{ messages.storefront.all }}</Button>
+          <Button class="shrink-0 cursor-pointer" size="sm" :variant="selectedCategory === null ? 'default' : 'outline'" @click="selectCategory(null)">{{ messages.storefront.all }}</Button>
           <template v-for="category in topCategories" :key="category.id">
             <DropdownMenu v-if="childrenOf(category).length">
               <DropdownMenuTrigger as-child>
@@ -56,18 +56,18 @@
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" class="w-52">
                 <DropdownMenuLabel>{{ categoryLabel(category) }}</DropdownMenuLabel>
-                <DropdownMenuItem class="cursor-pointer" @select="selectedCategory = category.id">
+                <DropdownMenuItem class="cursor-pointer" @select="selectCategory(category.id)">
                   {{ messages.storefront.all }}
                   <CheckIcon v-if="selectedCategory === category.id" class="ml-auto" />
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem v-for="child in childrenOf(category)" :key="child.id" class="cursor-pointer" @select="selectedCategory = child.id">
+                <DropdownMenuItem v-for="child in childrenOf(category)" :key="child.id" class="cursor-pointer" @select="selectCategory(child.id)">
                   {{ categoryLabel(child) }}
                   <CheckIcon v-if="selectedCategory === child.id" class="ml-auto" />
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-            <Button v-else class="shrink-0 cursor-pointer" size="sm" :variant="selectedCategory === category.id ? 'default' : 'outline'" @click="selectedCategory = category.id">{{ categoryLabel(category) }}</Button>
+            <Button v-else class="shrink-0 cursor-pointer" size="sm" :variant="selectedCategory === category.id ? 'default' : 'outline'" @click="selectCategory(category.id)">{{ categoryLabel(category) }}</Button>
           </template>
         </div>
       </div>
@@ -83,8 +83,14 @@
               <h3 class="line-clamp-2 text-sm font-semibold tracking-normal">{{ productName(product) }}</h3>
               <p v-if="productSubtitle(product)" class="mt-1 line-clamp-1 text-xs text-muted-foreground">{{ productSubtitle(product) }}</p>
               <div class="mt-auto flex items-end justify-between gap-2 pt-3">
-                <span :class="stockClass(product)" class="text-xs">{{ stockLabel(product) }}</span>
-                <span class="shrink-0 text-lg font-semibold tabular-nums">{{ product.price }}<CurrencyHint /></span>
+                <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                  <span :class="stockClass(product)">{{ stockLabel(product) }}</span>
+                  <span v-if="product.soldCount !== null" class="text-muted-foreground">{{ t(messages.storefront.soldCount, { count: product.soldCount }) }}</span>
+                </div>
+                <div class="flex shrink-0 items-baseline gap-1.5 tabular-nums">
+                  <span v-if="hasOriginalPrice(product)" class="text-xs text-muted-foreground line-through">{{ product.originalPrice }}</span>
+                  <span class="text-lg font-semibold">{{ product.price }}<CurrencyHint /></span>
+                </div>
               </div>
             </div>
           </a>
@@ -127,7 +133,7 @@
 </template>
 
 <script lang="ts" setup>
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { CheckIcon, ChevronDownIcon, InfoIcon, PackageOpenIcon, SearchIcon } from "@lucide/vue";
 import logoUrl from "@/assets/logo.svg?url";
 import defaultProductImage from "@/assets/product_img.jpg?url";
@@ -147,7 +153,7 @@ import { pickLocalizedOptionalText, pickLocalizedText, type LocalizedNullableTex
 import { readCookieValue } from "@/lib/i18n/locale";
 import { noticeVersion } from "@/lib/notice-version";
 import { hasShownNoticePopupThisLoad, markNoticePopupShownThisLoad } from "@/lib/notice-popup-session";
-import { categoryScopeIds } from "@/lib/category-hierarchy";
+import { buildStorefrontCategoryUrl, categoryScopeIds, resolveStorefrontCategoryId } from "@/lib/category-hierarchy";
 
 type Product = Data["products"][number];
 type Category = Data["categories"][number];
@@ -162,10 +168,22 @@ type Site = {
 };
 
 const data = useData<Data>();
-const pageContext = usePageContext() as unknown as { site: Site };
+const pageContext = usePageContext() as unknown as { site: Site; urlParsed?: { search?: Record<string, string | undefined> } };
 const site = pageContext.site;
 const { messages, t, locale } = useStorefrontPreferences();
-const selectedCategory = ref<number | null>(data.categories.find((item) => item.featured)?.id ?? null);
+const selectedCategory = ref<number | null>(resolveStorefrontCategoryId(data.categories, pageContext.urlParsed?.search?.category));
+watch(() => pageContext.urlParsed?.search?.category, (slug) => {
+  selectedCategory.value = resolveStorefrontCategoryId(data.categories, slug);
+});
+function selectCategory(nextId: number | null) {
+  selectedCategory.value = nextId;
+  if (typeof window === "undefined") return;
+  window.history.replaceState(window.history.state, "", buildStorefrontCategoryUrl(data.categories, nextId));
+}
+function onBrandClick() {
+  query.value = "";
+  selectedCategory.value = resolveStorefrontCategoryId(data.categories, undefined);
+}
 const topCategories = computed(() => data.categories.filter((item) => item.parentId === null));
 function childrenOf(category: Category) { return data.categories.filter((item) => item.parentId === category.id); }
 function isCategoryActive(category: Category) { return selectedCategory.value === category.id || childrenOf(category).some((item) => item.id === selectedCategory.value); }
@@ -194,6 +212,8 @@ function closeNoticePopup(open: boolean) {
   if (!open && noticePopupMode === "once") writeNoticeSeen();
 }
 onMounted(() => {
+  const initialSlug = new URLSearchParams(window.location.search).get("category") ?? pageContext.urlParsed?.search?.category;
+  selectedCategory.value = resolveStorefrontCategoryId(data.categories, initialSlug);
   const text = localizedNotice.value.trim();
   if (noticePopupMode === "off" || !text) return;
   if (noticePopupMode === "always") {
@@ -225,6 +245,9 @@ function stockLabel(product: Product) {
 }
 function stockClass(product: Product) {
   return product.availableStock === 0 ? "text-orange-500" : "text-muted-foreground";
+}
+function hasOriginalPrice(product: Product) {
+  return product.originalPrice !== null && product.originalPriceMinor !== null && product.originalPriceMinor > product.priceMinor;
 }
 </script>
 

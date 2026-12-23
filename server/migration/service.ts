@@ -36,8 +36,9 @@ import {
   type MigrationSummary,
 } from "@/lib/migration-schema";
 import { formatCentsAsYuan, parseAmountToCents } from "@/lib/payment-utils";
+import { formatWholesaleTiersForAdmin, normalizeWholesaleTiersInput, parseWholesaleTiers, serializeWholesaleTiers } from "@/lib/wholesale-pricing";
 import { slugify } from "@/lib/slugify";
-import { sanitizeProductDescription } from "@/server/catalog/product-description";
+import { sanitizeProductDescription, sanitizeProductPopupNotice } from "@/server/catalog/product-description";
 
 type ProductStatus = "DRAFT" | "ACTIVE" | "INACTIVE";
 type CategoryStatus = "ACTIVE" | "DISABLED";
@@ -112,11 +113,22 @@ function normalizeCategoryTranslations(input: unknown) {
   }));
 }
 
+function optionalPriceCents(value: unknown, errorCode: string, allowZero = false): number | null {
+  if (value === undefined || value === null || value === "") return null;
+  if (typeof value !== "string") appError(errorCode);
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const cents = parseAmountToCents(trimmed);
+  if (cents === null || (allowZero ? cents < 0 : cents < 1)) appError(errorCode);
+  return cents;
+}
+
 function normalizeProductTranslations(input: unknown) {
   return normalizeTranslationFields(input, PRODUCT_TRANSLATION_FIELDS, (content) => ({
     name: content.name ? requiredText(content.name, 120, "PRODUCT_NAME_TOO_LONG") : undefined,
     subtitle: content.subtitle ? optionalText(content.subtitle, 300, "PRODUCT_SUBTITLE_INVALID") ?? undefined : undefined,
     description: content.description ? sanitizeProductDescription(content.description) ?? undefined : undefined,
+    popupNotice: content.popupNotice ? sanitizeProductPopupNotice(content.popupNotice) ?? undefined : undefined,
   }));
 }
 
@@ -278,6 +290,9 @@ export async function exportMigrationData(
       const mappedSkus: MigrationProductSku[] = productSkus.map((sku) => ({
         name: sku.name,
         price: formatCentsAsYuan(sku.price),
+        originalPrice: sku.originalPrice !== null ? formatCentsAsYuan(sku.originalPrice) : null,
+        costPrice: sku.costPrice !== null ? formatCentsAsYuan(sku.costPrice) : null,
+        wholesaleTiers: sku.deliveryType === "FIXED_CARD" ? [] : formatWholesaleTiersForAdmin(parseWholesaleTiers(sku.wholesalePricingJson)),
         status: sku.status,
         deliveryType: sku.deliveryType as LocalDeliveryType,
         fixedDeliveryContent: sku.deliveryType === "FIXED_CARD" ? (sku.fixedDeliveryContent ?? null) : null,
@@ -297,6 +312,8 @@ export async function exportMigrationData(
         coverImage: row.coverImage ?? null,
         translations: readContentTranslations(row.translationsJson, PRODUCT_TRANSLATION_FIELDS),
         status: row.status,
+        showSoldCount: row.showSoldCount !== false,
+        popupNotice: row.popupNotice ?? null,
         manualDeliveryHint: row.manualDeliveryHint ?? null,
         purchaseNote: row.purchaseNote ?? null,
         sort: row.sort,
@@ -378,6 +395,9 @@ type PlannedCategory = {
 type PlannedSku = {
   name: string;
   price: number;
+  originalPrice: number | null;
+  costPrice: number | null;
+  wholesalePricingJson: string | null;
   status: "ACTIVE" | "INACTIVE";
   deliveryType: LocalDeliveryType;
   fixedDeliveryContent: string | null;
@@ -400,6 +420,8 @@ type PlannedProduct = {
   coverImage: string | null;
   translationsJson: string | null;
   status: ProductStatus;
+  showSoldCount: boolean;
+  popupNotice: string | null;
   manualDeliveryHint: string | null;
   purchaseNote: string | null;
   sort: number;
@@ -697,6 +719,9 @@ async function planMigrationImport(
       const skuName = requiredText(sku.name, 120, "PRODUCT_SKU_NAME_TOO_LONG");
       const price = parseAmountToCents(sku.price.trim());
       if (!price || price < 1) appError("PRODUCT_PRICE_INVALID");
+      const originalPrice = optionalPriceCents(sku.originalPrice, "PRODUCT_ORIGINAL_PRICE_INVALID", false);
+      const costPrice = optionalPriceCents(sku.costPrice, "PRODUCT_COST_PRICE_INVALID", true);
+      const wholesalePricingJson = sku.deliveryType === "FIXED_CARD" ? null : serializeWholesaleTiers(normalizeWholesaleTiersInput(sku.wholesaleTiers));
 
       const minBuy = sku.deliveryType === "FIXED_CARD" ? 1 : nonNegativeInteger(sku.minBuy, "PRODUCT_BUY_RANGE_INVALID");
       const maxBuy = sku.deliveryType === "FIXED_CARD" ? 1 : nonNegativeInteger(sku.maxBuy, "PRODUCT_BUY_RANGE_INVALID");
@@ -713,6 +738,9 @@ async function planMigrationImport(
       return {
         name: skuName,
         price,
+        originalPrice,
+        costPrice,
+        wholesalePricingJson,
         status: sku.status,
         deliveryType: sku.deliveryType,
         fixedDeliveryContent: sku.deliveryType === "FIXED_CARD" ? fixedDeliveryContent : null,
@@ -730,6 +758,8 @@ async function planMigrationImport(
 
     const subtitle = optionalText(item.subtitle, 300, "PRODUCT_SUBTITLE_INVALID");
     const coverImage = resolveCoverImage(item.coverImage);
+    const showSoldCount = item.showSoldCount !== false;
+    const popupNotice = sanitizeProductPopupNotice(item.popupNotice);
     const manualDeliveryHint = optionalText(item.manualDeliveryHint, 2_000, "PRODUCT_MANUAL_DELIVERY_HINT_INVALID");
     const purchaseNote = optionalText(item.purchaseNote, 2_000, "PRODUCT_PURCHASE_NOTE_INVALID");
     const sort = nonNegativeInteger(item.sort, "PRODUCT_SORT_INVALID");
@@ -750,6 +780,8 @@ async function planMigrationImport(
         coverImage,
         translationsJson,
         status: existing.status,
+        showSoldCount,
+        popupNotice,
         manualDeliveryHint,
         purchaseNote,
         sort,
@@ -818,6 +850,8 @@ async function planMigrationImport(
       coverImage,
       translationsJson,
       status: effectiveStatus,
+      showSoldCount,
+      popupNotice,
       manualDeliveryHint,
       purchaseNote,
       sort,
@@ -1044,6 +1078,8 @@ export async function importMigrationData(
         coverImage: item.coverImage,
         translationsJson: item.translationsJson,
         status: item.status,
+        showSoldCount: item.showSoldCount,
+        popupNotice: item.popupNotice,
         manualDeliveryHint: item.manualDeliveryHint,
         purchaseNote: item.purchaseNote,
         sort: item.sort,
@@ -1060,6 +1096,9 @@ export async function importMigrationData(
             productId: inserted.id,
             name: sku.name,
             price: sku.price,
+            originalPrice: sku.originalPrice,
+            costPrice: sku.costPrice,
+            wholesalePricingJson: sku.wholesalePricingJson,
             status: sku.status,
             fulfillmentSource: "LOCAL",
             deliveryType: sku.deliveryType,
@@ -1083,6 +1122,8 @@ export async function importMigrationData(
         coverImage: item.coverImage,
         translationsJson: item.translationsJson,
         status: item.status,
+        showSoldCount: item.showSoldCount,
+        popupNotice: item.popupNotice,
         manualDeliveryHint: item.manualDeliveryHint,
         purchaseNote: item.purchaseNote,
         sort: item.sort,
@@ -1098,6 +1139,9 @@ export async function importMigrationData(
             productId: item.existingId,
             name: sku.name,
             price: sku.price,
+            originalPrice: sku.originalPrice,
+            costPrice: sku.costPrice,
+            wholesalePricingJson: sku.wholesalePricingJson,
             status: sku.status,
             fulfillmentSource: "LOCAL",
             deliveryType: sku.deliveryType,
@@ -1119,6 +1163,9 @@ export async function importMigrationData(
           if (existingSkuId !== undefined) {
             await db.update(productSku).set({
               price: sku.price,
+              originalPrice: sku.originalPrice,
+              costPrice: sku.costPrice,
+              wholesalePricingJson: sku.wholesalePricingJson,
               status: sku.status,
               fulfillmentSource: "LOCAL",
               deliveryType: sku.deliveryType,
@@ -1135,6 +1182,9 @@ export async function importMigrationData(
               productId: item.existingId,
               name: sku.name,
               price: sku.price,
+              originalPrice: sku.originalPrice,
+              costPrice: sku.costPrice,
+              wholesalePricingJson: sku.wholesalePricingJson,
               status: sku.status,
               fulfillmentSource: "LOCAL",
               deliveryType: sku.deliveryType,

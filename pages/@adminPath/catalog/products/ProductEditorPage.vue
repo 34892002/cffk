@@ -22,6 +22,18 @@
           <FieldSeparator />
           <FieldSet class="gap-4"><FieldLegend>购买须知</FieldLegend><VeeField v-slot="{ componentField }" name="purchaseNote"><Field><Textarea v-bind="componentField" rows="3" placeholder="例如：虚拟商品售出后不支持退款，请确认商品信息后购买" aria-label="购买须知" /></Field></VeeField></FieldSet>
           <FieldSeparator />
+          <FieldSet class="gap-4">
+            <FieldLegend>商品弹窗公告（选填）</FieldLegend>
+            <FieldDescription>每次进入该商品详情页都会弹窗提醒买家，且必须点击确认按钮才能关闭。留空则不弹窗；支持按上方编辑语言维护译文。</FieldDescription>
+            <Field v-show="editorLocale === 'zh-CN'">
+              <ProductRichTextEditor :model-value="values.popupNotice" compact placeholder="填写每次进入商品页时需强提醒买家的内容..." @update:model-value="setFieldValue('popupNotice', $event)" />
+            </Field>
+            <Field v-show="editorLocale !== 'zh-CN'">
+              <FieldLabel>商品弹窗公告（{{ localeLabel(editorLocale) }}）</FieldLabel>
+              <ProductRichTextEditor :model-value="activeTranslation.popupNotice" compact placeholder="留空则使用简体中文公告" @update:model-value="activeTranslation.popupNotice = $event" />
+            </Field>
+          </FieldSet>
+          <FieldSeparator />
           <FieldSet v-if="isSupplierProduct" class="gap-2">
             <FieldLegend>履约方式</FieldLegend>
             <FieldDescription>供应商履约。供应商绑定、远程库存和成本限制由供应商管理模块维护。供应商商品的 SKU 由供应商同步，不能在此新增。</FieldDescription>
@@ -41,7 +53,7 @@
             <div class="flex items-center justify-between gap-3"><FieldLegend>SKU 与价格</FieldLegend><Button v-if="!isSupplierProduct" type="button" variant="outline" size="sm" :disabled="saving || skuSaving" @click="addSku">添加 SKU</Button></div>
             <FieldDescription>{{ isSupplierProduct ? "可编辑本地展示名称、售价、排序和状态；供应商绑定与履约配置不可在此修改。" : "保存后以列表形式维护 SKU，减少重复表单空间；发货方式由上方商品设置统一控制。" }}</FieldDescription>
             <p class="text-xs text-orange-600 dark:text-orange-400">*多语言配置仅用于 SKU 名称，价格/库存等所有语言共用。</p>
-            <div class="overflow-x-auto rounded-lg border"><table v-if="skuDrafts.length" class="w-full text-sm"><thead class="border-b bg-muted/40 text-left"><tr><th class="p-3">SKU 名称</th><th class="p-3">价格（元）</th><th class="p-3">购买范围</th><th class="p-3">库存/内容</th><th class="p-3">状态</th><th class="p-3">操作</th></tr></thead><tbody><tr v-for="sku in skuDrafts" :key="sku.id ?? sku.clientKey" class="border-b last:border-0"><td class="p-3"><Input v-show="editorLocale === 'zh-CN'" v-model="sku.name" /><Input v-show="editorLocale !== 'zh-CN'" v-model="skuTranslation(sku).name" :placeholder="sku.name" /></td><td class="p-3"><Input v-model="sku.price" inputmode="decimal" /></td><td class="p-3"><div v-if="!isSupplierProduct" class="flex min-w-36 items-center gap-2"><Input v-model.number="sku.minBuy" type="number" min="1" :disabled="deliveryType === 'FIXED_CARD'" /><span>-</span><Input v-model.number="sku.maxBuy" type="number" min="1" :disabled="deliveryType === 'FIXED_CARD'" /></div><span v-else class="text-muted-foreground">供应商配置</span></td><td class="min-w-52 p-3"><template v-if="isSupplierProduct"><span class="text-muted-foreground">供应商履约</span></template><Input v-else-if="deliveryType === 'MANUAL' || deliveryType === 'EXPRESS'" :model-value="sku.physicalStock ?? 0" type="number" min="0" @update:model-value="sku.physicalStock = Number($event)" /><Textarea v-else-if="deliveryType === 'FIXED_CARD'" v-model="sku.fixedDeliveryContent" rows="1" /><span v-else class="text-muted-foreground">卡密库存</span></td><td class="p-3"><Select v-model="sku.status"><SelectTrigger class="min-w-24"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="ACTIVE">启用</SelectItem><SelectItem value="INACTIVE">停用</SelectItem></SelectContent></Select></td><td class="whitespace-nowrap p-3"><div class="flex gap-2"><Button v-if="editing && !isSupplierProduct" type="button" size="sm" :disabled="skuSaving" @click="saveSku(sku)">{{ sku.id ? '保存' : '创建' }}</Button><Button v-if="editing && sku.id && !isSupplierProduct" type="button" size="sm" variant="destructive" :disabled="skuSaving" @click="removeSku(sku)">删除</Button><Button v-if="!editing || !sku.id" type="button" size="sm" variant="outline" :disabled="saving" @click="discardSku(sku)">移除</Button></div></td></tr></tbody></table><p v-else class="p-6 text-center text-sm text-muted-foreground">暂无 SKU，请点击“添加 SKU”。</p></div>
+            <div class="overflow-x-auto rounded-lg border"><table v-if="skuDrafts.length" class="w-full text-sm"><thead class="border-b bg-muted/40 text-left"><tr><th class="p-3">SKU 名称</th><th class="p-3">价格（元）</th><th class="p-3">购买范围</th><th class="p-3">库存/内容</th><th class="p-3">状态</th><th class="p-3">操作</th></tr></thead><tbody><tr v-for="sku in skuDrafts" :key="sku.id ?? sku.clientKey" class="border-b last:border-0"><td class="p-3"><Input v-show="editorLocale === 'zh-CN'" v-model="sku.name" /><Input v-show="editorLocale !== 'zh-CN'" v-model="skuTranslation(sku).name" :placeholder="sku.name" /></td><td class="min-w-36 p-3"><div class="flex flex-col gap-1"><Input v-model="sku.price" inputmode="decimal" /><p v-if="!isSupplierProduct && skuPricingSummary(sku)" class="text-xs text-muted-foreground">{{ skuPricingSummary(sku) }}</p></div></td><td class="p-3"><div v-if="!isSupplierProduct" class="flex min-w-36 items-center gap-2"><Input v-model.number="sku.minBuy" type="number" min="1" :disabled="deliveryType === 'FIXED_CARD'" /><span>-</span><Input v-model.number="sku.maxBuy" type="number" min="1" :disabled="deliveryType === 'FIXED_CARD'" /></div><span v-else class="text-muted-foreground">供应商配置</span></td><td class="min-w-52 p-3"><template v-if="isSupplierProduct"><span class="text-muted-foreground">供应商履约</span></template><Input v-else-if="deliveryType === 'MANUAL' || deliveryType === 'EXPRESS'" :model-value="sku.physicalStock ?? 0" type="number" min="0" @update:model-value="sku.physicalStock = Number($event)" /><Textarea v-else-if="deliveryType === 'FIXED_CARD'" v-model="sku.fixedDeliveryContent" rows="1" /><span v-else class="text-muted-foreground">卡密库存</span></td><td class="p-3"><Select v-model="sku.status"><SelectTrigger class="min-w-24"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="ACTIVE">启用</SelectItem><SelectItem value="INACTIVE">停用</SelectItem></SelectContent></Select></td><td class="whitespace-nowrap p-3"><div class="flex gap-2"><Button v-if="!isSupplierProduct" type="button" size="sm" variant="outline" :disabled="saving || skuSaving" @click="openSkuPricing(sku)">价格/批发</Button><Button v-if="editing && !isSupplierProduct" type="button" size="sm" :disabled="skuSaving" @click="saveSku(sku)">{{ sku.id ? '保存' : '创建' }}</Button><Button v-if="editing && sku.id && !isSupplierProduct" type="button" size="sm" variant="destructive" :disabled="skuSaving" @click="removeSku(sku)">删除</Button><Button v-if="!editing || !sku.id" type="button" size="sm" variant="outline" :disabled="saving" @click="discardSku(sku)">移除</Button></div></td></tr></tbody></table><p v-else class="p-6 text-center text-sm text-muted-foreground">暂无 SKU，请点击“添加 SKU”。</p></div>
           </FieldSet>
         </FieldGroup>
 
@@ -53,7 +65,17 @@
             <FieldSeparator />
             <FieldSet class="gap-4"><FieldLegend>商品封面</FieldLegend><VeeField v-slot="{ componentField }" name="coverImage"><Field><FieldLabel for="product-cover">封面 URL</FieldLabel><div class="grid gap-2"><Input id="product-cover" v-bind="componentField" placeholder="/media/proxy/... 或外部图片 URL" /><Button type="button" variant="outline" @click="mediaPickerOpen = true">从媒体库选择</Button></div><img v-if="values.coverImage" :src="values.coverImage" alt="商品封面预览" class="aspect-video w-full rounded-md border object-cover" /></Field></VeeField></FieldSet>
             <FieldSeparator />
-            <FieldSet class="gap-4"><FieldLegend>发布设置</FieldLegend><VeeField name="status"><Field><FieldLabel>状态</FieldLabel><Select v-model="status"><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="DRAFT">草稿</SelectItem><SelectItem value="ACTIVE">上架</SelectItem><SelectItem value="INACTIVE">下架</SelectItem></SelectContent></Select></Field></VeeField></FieldSet>
+            <FieldSet class="gap-4">
+              <FieldLegend>发布设置</FieldLegend>
+              <VeeField name="status"><Field><FieldLabel>状态</FieldLabel><Select v-model="status"><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="DRAFT">草稿</SelectItem><SelectItem value="ACTIVE">上架</SelectItem><SelectItem value="INACTIVE">下架</SelectItem></SelectContent></Select></Field></VeeField>
+              <Field v-if="!isSupplierProduct" orientation="horizontal">
+                <div class="flex-1">
+                  <FieldLabel for="product-show-sold-count">显示已售数量</FieldLabel>
+                  <FieldDescription>开启后前台展示累计已支付件数（含已售 0）。</FieldDescription>
+                </div>
+                <Switch id="product-show-sold-count" :model-value="values.showSoldCount" @update:model-value="setFieldValue('showSoldCount', Boolean($event))" />
+              </Field>
+            </FieldSet>
             <FieldSeparator />
             <FieldSet v-if="isSupplierProduct" class="gap-2">
               <FieldLegend>自定义表单</FieldLegend>
@@ -99,6 +121,17 @@
     <MediaPickerDialog v-model:open="mediaPickerOpen" @select="setFieldValue('coverImage', $event)" />
     <ProductCustomFieldsDialog v-model="customFields" v-model:open="customFieldsDialogOpen" />
     <ProductPaymentChannelsDialog v-model="paymentProviderIds" v-model:open="paymentChannelsDialogOpen" :options="paymentProviderOptions" />
+    <ProductSkuPricingDialog
+      v-model:open="skuPricingDialogOpen"
+      :sku-name="activePricingSku?.name ?? ''"
+      :base-price="activePricingSku?.price ?? ''"
+      :max-buy="activePricingSku?.maxBuy ?? 1"
+      :delivery-type="deliveryType"
+      :original-price="activePricingSku?.originalPrice ?? ''"
+      :cost-price="activePricingSku?.costPrice ?? ''"
+      :wholesale-tiers="activePricingSku?.wholesaleTiers ?? []"
+      @save="applySkuPricing"
+    />
 
     <Dialog v-model:open="deliveryChangeDialogOpen">
       <DialogContent class="sm:max-w-md">
@@ -133,17 +166,20 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegen
 import { Input } from "@/components/ui/input";
 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 
 import { formatCentsAsYuan } from "@/lib/payment-utils";
 import type { CustomFieldConfig, CustomFieldOption } from "@/lib/custom-fields";
 import type { ContentTranslations } from "@/lib/content-translations";
+import { formatWholesaleTiersForAdmin, parseWholesaleTiers, type WholesaleTierInput } from "@/lib/wholesale-pricing";
 import { runTelefunc } from "@/lib/telefunc-client";
 import { onDeleteProductSku, onGetCatalogAdminData, onGetProductAdminDetail, onSaveProduct, onSaveProductSku, onSaveSupplierProductPresentation } from "@/server/catalog/admin.telefunc";
 import { onGetPaymentProviders } from "@/server/payment/admin.telefunc";
 import ProductRichTextEditor from "./ProductRichTextEditor.vue";
 import ProductCustomFieldsDialog from "./ProductCustomFieldsDialog.vue";
 import ProductPaymentChannelsDialog, { type PaymentChannelOption } from "./ProductPaymentChannelsDialog.vue";
+import ProductSkuPricingDialog from "./ProductSkuPricingDialog.vue";
 import { defaultProductForm, formToSaveInput, productDetailToForm, productFormSchema, slugifyProductName, type ProductDeliveryType, type ProductForm } from "./product-form";
 
 const props = defineProps<{ productId?: number }>();
@@ -154,9 +190,11 @@ const listPath = `${basePath}/catalog/products`;
 const categories = ref<Array<{ id: number; name: string; parentId: number | null; status: string }>>([]);
 const cardInventory = ref<{ available: number } | null>(null);
 type SkuDraftTranslations = Record<"zh-TW" | "en-US", { name: string }>;
-type ProductSkuSaveInput = { id?: number; productId: number; name: string; price: string; status: "ACTIVE" | "INACTIVE"; deliveryType: ProductDeliveryType; fixedDeliveryContent?: string; physicalStock: number | null; minBuy: number; maxBuy: number; sort: number; translations?: SkuDraftTranslations };
-type SkuDraft = Omit<ProductSkuSaveInput, "deliveryType"> & { fulfillmentSource?: "LOCAL" | "SUPPLIER"; deliveryType: ProductDeliveryType | "SUPPLIER"; clientKey: string; fixedDeliveryContent: string; translations: SkuDraftTranslations };
+type ProductSkuSaveInput = { id?: number; productId: number; name: string; price: string; originalPrice?: string; costPrice?: string; wholesaleTiers?: WholesaleTierInput[]; status: "ACTIVE" | "INACTIVE"; deliveryType: ProductDeliveryType; fixedDeliveryContent?: string; physicalStock: number | null; minBuy: number; maxBuy: number; sort: number; translations?: SkuDraftTranslations };
+type SkuDraft = Omit<ProductSkuSaveInput, "deliveryType"> & { fulfillmentSource?: "LOCAL" | "SUPPLIER"; deliveryType: ProductDeliveryType | "SUPPLIER"; clientKey: string; fixedDeliveryContent: string; originalPrice: string; costPrice: string; wholesaleTiers: WholesaleTierInput[]; translations: SkuDraftTranslations };
 const skuDrafts = ref<SkuDraft[]>([]); const skuSaving = ref(false);
+const skuPricingDialogOpen = ref(false);
+const activePricingSku = ref<SkuDraft | null>(null);
 const customFields = ref<CustomFieldConfig[]>([]);
 const customFieldsDialogOpen = ref(false);
 const paymentProviderIds = ref<number[] | null>(null);
@@ -189,7 +227,7 @@ const editing = computed(() => Boolean(props.productId));
 const isSupplierProduct = computed(() => skuDrafts.value.length > 0 && skuDrafts.value.every((sku) => sku.fulfillmentSource === "SUPPLIER"));
 
 type EditorLocale = "zh-CN" | "zh-TW" | "en-US";
-type ProductTranslation = { name: string; subtitle: string; description: string };
+type ProductTranslation = { name: string; subtitle: string; description: string; popupNotice: string };
 const localeOptions: Array<{ value: EditorLocale; label: string }> = [
   { value: "zh-CN", label: "简体中文" },
   { value: "zh-TW", label: "繁體中文" },
@@ -197,10 +235,10 @@ const localeOptions: Array<{ value: EditorLocale; label: string }> = [
 ];
 const editorLocale = ref<EditorLocale>("zh-CN");
 const translations = reactive<Record<"zh-TW" | "en-US", ProductTranslation>>({
-  "zh-TW": { name: "", subtitle: "", description: "" },
-  "en-US": { name: "", subtitle: "", description: "" },
+  "zh-TW": { name: "", subtitle: "", description: "", popupNotice: "" },
+  "en-US": { name: "", subtitle: "", description: "", popupNotice: "" },
 });
-const emptyTranslation: ProductTranslation = { name: "", subtitle: "", description: "" };
+const emptyTranslation: ProductTranslation = { name: "", subtitle: "", description: "", popupNotice: "" };
 const activeTranslation = computed(() => (editorLocale.value === "zh-CN" ? emptyTranslation : translations[editorLocale.value]));
 
 function localeLabel(locale: EditorLocale) { return localeOptions.find((item) => item.value === locale)?.label ?? locale; }
@@ -223,7 +261,7 @@ function setEditorLocale(next: unknown) {
 function syncTranslations(source: ContentTranslations | undefined) {
   for (const locale of ["zh-TW", "en-US"] as const) {
     const content = source?.[locale];
-    translations[locale] = { name: content?.name ?? "", subtitle: content?.subtitle ?? "", description: content?.description ?? "" };
+    translations[locale] = { name: content?.name ?? "", subtitle: content?.subtitle ?? "", description: content?.description ?? "", popupNotice: content?.popupNotice ?? "" };
   }
   editorLocale.value = "zh-CN";
 }
@@ -242,11 +280,28 @@ function nextDraftKey() { return typeof crypto !== "undefined" && typeof crypto.
 function nextSkuName() { const taken = new Set(skuDrafts.value.map((sku) => sku.name.trim())); let index = skuDrafts.value.length + 1; while (taken.has(`新规格${index}`)) index += 1; return `新规格${index}`; }
 function emptySkuTranslations(): SkuDraftTranslations { return { "zh-TW": { name: "" }, "en-US": { name: "" } }; }
 function skuTranslation(sku: SkuDraft) { return editorLocale.value === "zh-CN" ? sku.translations["en-US"] : sku.translations[editorLocale.value]; }
-function addSku() { const type = deliveryType.value; skuDrafts.value.push({ clientKey: nextDraftKey(), productId: props.productId ?? 0, name: nextSkuName(), price: "0.01", status: "ACTIVE", deliveryType: type, fixedDeliveryContent: "", physicalStock: type === "MANUAL" || type === "EXPRESS" ? 0 : null, minBuy: 1, maxBuy: 1, sort: skuDrafts.value.length, translations: emptySkuTranslations() }); }
+function addSku() { const type = deliveryType.value; skuDrafts.value.push({ clientKey: nextDraftKey(), productId: props.productId ?? 0, name: nextSkuName(), price: "0.01", originalPrice: "", costPrice: "", wholesaleTiers: [], status: "ACTIVE", deliveryType: type, fixedDeliveryContent: "", physicalStock: type === "MANUAL" || type === "EXPRESS" ? 0 : null, minBuy: 1, maxBuy: 1, sort: skuDrafts.value.length, translations: emptySkuTranslations() }); }
+function skuPricingSummary(sku: SkuDraft) {
+  const parts: string[] = [];
+  if (sku.originalPrice) parts.push(`原 ¥${sku.originalPrice}`);
+  if (sku.costPrice) parts.push(`本 ¥${sku.costPrice}`);
+  if (deliveryType.value !== "FIXED_CARD" && sku.wholesaleTiers.length) parts.push(`批发 ${sku.wholesaleTiers.length} 档`);
+  return parts.join(" · ");
+}
+function openSkuPricing(sku: SkuDraft) {
+  activePricingSku.value = sku;
+  skuPricingDialogOpen.value = true;
+}
+function applySkuPricing(payload: { originalPrice: string; costPrice: string; wholesaleTiers: WholesaleTierInput[] }) {
+  if (!activePricingSku.value) return;
+  activePricingSku.value.originalPrice = payload.originalPrice;
+  activePricingSku.value.costPrice = payload.costPrice;
+  activePricingSku.value.wholesaleTiers = payload.wholesaleTiers;
+}
 // 手动/快递发货的库存输入框显示的是 `physicalStock ?? 0`，提交时保持与展示值一致，避免服务器端把空值判为未填写。
 function toPhysicalStock(value: number | null, type: ProductDeliveryType) { return type === "MANUAL" || type === "EXPRESS" ? (value ?? 0) : value; }
 function hasConfiguredSku() {
-  return skuDrafts.value.some((sku) => Boolean(sku.id) || !/^新规格\d*$/.test(sku.name.trim()) || sku.price !== "0.01" || sku.fixedDeliveryContent.trim() !== "" || (sku.physicalStock !== null && sku.physicalStock !== 0) || sku.minBuy !== 1 || sku.maxBuy !== 1 || Boolean(sku.translations["zh-TW"].name.trim()) || Boolean(sku.translations["en-US"].name.trim()));
+  return skuDrafts.value.some((sku) => Boolean(sku.id) || !/^新规格\d*$/.test(sku.name.trim()) || sku.price !== "0.01" || sku.originalPrice !== "" || sku.costPrice !== "" || sku.wholesaleTiers.length > 0 || sku.fixedDeliveryContent.trim() !== "" || (sku.physicalStock !== null && sku.physicalStock !== 0) || sku.minBuy !== 1 || sku.maxBuy !== 1 || Boolean(sku.translations["zh-TW"].name.trim()) || Boolean(sku.translations["en-US"].name.trim()));
 }
 
 function changeDeliveryType(next: unknown) {
@@ -276,6 +331,9 @@ function confirmDeliveryTypeChange() {
     skuDrafts.value.forEach((sku, index) => {
       sku.name = `新规格${index + 1}`;
       sku.price = "0.01";
+      sku.originalPrice = "";
+      sku.costPrice = "";
+      sku.wholesaleTiers = [];
       sku.status = "ACTIVE";
       sku.deliveryType = next;
       sku.fixedDeliveryContent = "";
@@ -292,14 +350,14 @@ function confirmDeliveryTypeChange() {
     deliveryChanging.value = false;
   }
 }
-async function saveSku(sku: SkuDraft) { if (!props.productId) return; skuSaving.value = true; try { const input: ProductSkuSaveInput = { id: sku.id, productId: props.productId, name: sku.name, price: sku.price, status: sku.status, deliveryType: deliveryType.value, fixedDeliveryContent: sku.fixedDeliveryContent, physicalStock: toPhysicalStock(sku.physicalStock, deliveryType.value), minBuy: sku.minBuy, maxBuy: sku.maxBuy, sort: sku.sort, translations: { ...sku.translations } }; const saved = await runTelefunc(() => onSaveProductSku(input), { successMessage: sku.id ? "SKU 已保存。" : "SKU 已创建。" }); Object.assign(sku, { ...saved, clientKey: sku.clientKey, price: formatCentsAsYuan(saved.price), fixedDeliveryContent: saved.fixedDeliveryContent ?? "" }); } catch { /* runTelefunc 已显示统一错误提示。 */ } finally { skuSaving.value = false; } }
+async function saveSku(sku: SkuDraft) { if (!props.productId) return; skuSaving.value = true; try { const input: ProductSkuSaveInput = { id: sku.id, productId: props.productId, name: sku.name, price: sku.price, originalPrice: sku.originalPrice, costPrice: sku.costPrice, wholesaleTiers: deliveryType.value === "FIXED_CARD" ? [] : sku.wholesaleTiers, status: sku.status, deliveryType: deliveryType.value, fixedDeliveryContent: sku.fixedDeliveryContent, physicalStock: toPhysicalStock(sku.physicalStock, deliveryType.value), minBuy: sku.minBuy, maxBuy: sku.maxBuy, sort: sku.sort, translations: { ...sku.translations } }; const saved = await runTelefunc(() => onSaveProductSku(input), { successMessage: sku.id ? "SKU 已保存。" : "SKU 已创建。" }); Object.assign(sku, { ...saved, clientKey: sku.clientKey, price: formatCentsAsYuan(saved.price), originalPrice: saved.originalPrice !== null && saved.originalPrice !== undefined ? formatCentsAsYuan(saved.originalPrice) : "", costPrice: saved.costPrice !== null && saved.costPrice !== undefined ? formatCentsAsYuan(saved.costPrice) : "", wholesaleTiers: formatWholesaleTiersForAdmin(parseWholesaleTiers(saved.wholesalePricingJson)), fixedDeliveryContent: saved.fixedDeliveryContent ?? "" }); } catch { /* runTelefunc 已显示统一错误提示。 */ } finally { skuSaving.value = false; } }
 async function removeSku(sku: SkuDraft) { if (!sku.id) return; skuSaving.value = true; try { await runTelefunc(() => onDeleteProductSku({ id: sku.id! }), { successMessage: "SKU 已删除。" }); skuDrafts.value = skuDrafts.value.filter((item) => item !== sku); } catch { /* runTelefunc 已显示统一错误提示。 */ } finally { skuSaving.value = false; } }
 function discardSku(sku: SkuDraft) { skuDrafts.value = skuDrafts.value.filter((item) => item !== sku); }
-async function load() { loading.value = true; try { const catalog = await runTelefunc(() => onGetCatalogAdminData()); categories.value = catalog.categories; try { const paymentData = await runTelefunc(() => onGetPaymentProviders()); paymentProviderOptions.value = paymentData.providers.map((provider) => ({ id: provider.id, name: provider.name, displayName: provider.displayName, providerTitle: provider.providerTitle, isEnabled: provider.isEnabled && provider.valid })); } catch { paymentProviderOptions.value = []; } if (props.productId) { const detail = await runTelefunc(() => onGetProductAdminDetail({ id: props.productId! })); resetForm({ values: productDetailToForm(detail.product) }); syncTranslations(detail.product.translations); customFields.value = detail.product.customFields ?? []; paymentProviderIds.value = detail.product.paymentProviderIds ?? null; cardInventory.value = detail.cardInventory; deliveryType.value = detail.skus[0]?.deliveryType === "SUPPLIER" ? "CARD_AUTO" : detail.skus[0]?.deliveryType ?? "CARD_AUTO"; skuDrafts.value = detail.skus.map((sku) => ({ ...sku, productId: props.productId!, clientKey: `sku-${sku.id}`, fixedDeliveryContent: sku.fixedDeliveryContent ?? "", translations: { "zh-TW": { name: sku.translations?.["zh-TW"]?.name ?? "" }, "en-US": { name: sku.translations?.["en-US"]?.name ?? "" } } })); } else { resetForm({ values: defaultProductForm(activeCategories.value[0]?.id ?? null) }); syncTranslations(undefined); deliveryType.value = "CARD_AUTO"; skuDrafts.value = []; paymentProviderIds.value = null; addSku(); } } catch { /* runTelefunc 已显示统一错误提示。 */ } finally { loading.value = false; } }
+async function load() { loading.value = true; try { const catalog = await runTelefunc(() => onGetCatalogAdminData()); categories.value = catalog.categories; try { const paymentData = await runTelefunc(() => onGetPaymentProviders()); paymentProviderOptions.value = paymentData.providers.map((provider) => ({ id: provider.id, name: provider.name, displayName: provider.displayName, providerTitle: provider.providerTitle, isEnabled: provider.isEnabled && provider.valid })); } catch { paymentProviderOptions.value = []; } if (props.productId) { const detail = await runTelefunc(() => onGetProductAdminDetail({ id: props.productId! })); resetForm({ values: productDetailToForm(detail.product) }); syncTranslations(detail.product.translations); customFields.value = detail.product.customFields ?? []; paymentProviderIds.value = detail.product.paymentProviderIds ?? null; cardInventory.value = detail.cardInventory; deliveryType.value = detail.skus[0]?.deliveryType === "SUPPLIER" ? "CARD_AUTO" : detail.skus[0]?.deliveryType ?? "CARD_AUTO"; skuDrafts.value = detail.skus.map((sku) => ({ ...sku, productId: props.productId!, clientKey: `sku-${sku.id}`, originalPrice: sku.originalPrice ?? "", costPrice: sku.costPrice ?? "", wholesaleTiers: (sku.wholesaleTiers ?? []).map((tier) => ({ ...tier })), fixedDeliveryContent: sku.fixedDeliveryContent ?? "", translations: { "zh-TW": { name: sku.translations?.["zh-TW"]?.name ?? "" }, "en-US": { name: sku.translations?.["en-US"]?.name ?? "" } } })); } else { resetForm({ values: defaultProductForm(activeCategories.value[0]?.id ?? null) }); syncTranslations(undefined); deliveryType.value = "CARD_AUTO"; skuDrafts.value = []; paymentProviderIds.value = null; addSku(); } } catch { /* runTelefunc 已显示统一错误提示。 */ } finally { loading.value = false; } }
 const submit = handleSubmit(async (form) => { saving.value = true; try { if (isSupplierProduct.value && props.productId) {
-      await runTelefunc(() => onSaveSupplierProductPresentation({ id: props.productId!, categoryId: form.categoryId || null, name: form.name, slug: form.slug, subtitle: form.subtitle, coverImage: form.coverImage, description: form.description, purchaseNote: form.purchaseNote, status: form.status, sort: form.sort, paymentProviderIds: paymentProviderIds.value, translations: { ...translations }, skus: skuDrafts.value.map((sku) => ({ id: sku.id!, name: sku.name, price: sku.price, status: sku.status, sort: sku.sort })) }), { successMessage: "供应商商品已保存。" });
+      await runTelefunc(() => onSaveSupplierProductPresentation({ id: props.productId!, categoryId: form.categoryId || null, name: form.name, slug: form.slug, subtitle: form.subtitle, coverImage: form.coverImage, description: form.description, purchaseNote: form.purchaseNote, popupNotice: form.popupNotice, status: form.status, sort: form.sort, paymentProviderIds: paymentProviderIds.value, translations: { ...translations }, skus: skuDrafts.value.map((sku) => ({ id: sku.id!, name: sku.name, price: sku.price, status: sku.status, sort: sku.sort })) }), { successMessage: "供应商商品已保存。" });
     } else {
-      await runTelefunc(() => onSaveProduct(formToSaveInput(form, skuDrafts.value.map(({ id, productId: _productId, clientKey: _clientKey, fulfillmentSource: _fulfillmentSource, ...sku }) => ({ ...sku, deliveryType: deliveryType.value, physicalStock: toPhysicalStock(sku.physicalStock, deliveryType.value), ...(editing.value && id ? { id } : {}) })), deliveryType.value, { ...translations }, customFields.value, paymentProviderIds.value)), { successMessage: props.productId ? "商品已保存。" : "商品已创建。" });
+      await runTelefunc(() => onSaveProduct(formToSaveInput(form, skuDrafts.value.map(({ id, productId: _productId, clientKey: _clientKey, fulfillmentSource: _fulfillmentSource, ...sku }) => ({ ...sku, deliveryType: deliveryType.value, wholesaleTiers: deliveryType.value === "FIXED_CARD" ? [] : sku.wholesaleTiers, physicalStock: toPhysicalStock(sku.physicalStock, deliveryType.value), ...(editing.value && id ? { id } : {}) })), deliveryType.value, { ...translations }, customFields.value, paymentProviderIds.value)), { successMessage: props.productId ? "商品已保存。" : "商品已创建。" });
     } goBack(); } catch { /* runTelefunc 已显示统一错误提示。 */ } finally { saving.value = false; } }, () => toast.error("请检查标记的必填项和输入格式。"));
 onMounted(load);
 </script>

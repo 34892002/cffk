@@ -3,6 +3,7 @@ import { z } from "zod";
 import { slugify } from "@/lib/slugify";
 import type { ContentTranslations } from "@/lib/content-translations";
 import type { CustomFieldConfig } from "@/lib/custom-fields";
+import type { WholesaleTierInput } from "@/lib/wholesale-pricing";
 
 import type { onGetProductAdminDetail } from "@/server/catalog/admin.telefunc";
 
@@ -20,6 +21,8 @@ export const productFormSchema = z.object({
   description: z.string().trim().min(1, "商品详情不能为空"),
   manualDeliveryHint: z.string(),
   purchaseNote: z.string(),
+  popupNotice: z.string(),
+  showSoldCount: z.boolean(),
 
   status: z.enum(productStatuses),
   sort: z.number().int().min(0),
@@ -33,11 +36,11 @@ export function slugifyProductName(value: string) {
 }
 
 export function defaultProductForm(categoryId: number | null = null): ProductForm {
-  return { categoryId: categoryId ?? 0, name: "", slug: "", subtitle: "", coverImage: "", description: "", manualDeliveryHint: "", purchaseNote: "", status: "DRAFT", sort: 0 };
+  return { categoryId: categoryId ?? 0, name: "", slug: "", subtitle: "", coverImage: "", description: "", manualDeliveryHint: "", purchaseNote: "", popupNotice: "", showSoldCount: true, status: "DRAFT", sort: 0 };
 }
 
 export function productDetailToForm(item: ProductDetail["product"]): ProductForm {
-  return { id: item.id, categoryId: item.categoryId ?? 0, name: item.name, slug: item.slug, subtitle: item.subtitle ?? "", coverImage: item.coverImage ?? "", description: item.description ?? "", manualDeliveryHint: item.manualDeliveryHint ?? "", purchaseNote: item.purchaseNote ?? "", status: item.status, sort: item.sort };
+  return { id: item.id, categoryId: item.categoryId ?? 0, name: item.name, slug: item.slug, subtitle: item.subtitle ?? "", coverImage: item.coverImage ?? "", description: item.description ?? "", manualDeliveryHint: item.manualDeliveryHint ?? "", purchaseNote: item.purchaseNote ?? "", popupNotice: item.popupNotice ?? "", showSoldCount: item.showSoldCount !== false, status: item.status, sort: item.sort };
 }
 
 export type ProductDeliveryType = (typeof deliveryTypes)[number];
@@ -45,6 +48,9 @@ export type ProductDeliveryType = (typeof deliveryTypes)[number];
 export type ProductSkuDraftInput = {
   name: string;
   price: string;
+  originalPrice: string;
+  costPrice: string;
+  wholesaleTiers: WholesaleTierInput[];
   status: "ACTIVE" | "INACTIVE";
   deliveryType: ProductDeliveryType;
   fixedDeliveryContent: string;
@@ -66,6 +72,8 @@ export function formToSaveInput(form: ProductForm, skus: ProductSkuDraftInput[],
     description: form.description,
     manualDeliveryHint: form.manualDeliveryHint,
     purchaseNote: form.purchaseNote,
+    popupNotice: form.popupNotice,
+    showSoldCount: form.showSoldCount,
     status: form.status,
     sort: form.sort,
     deliveryType,

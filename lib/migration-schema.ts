@@ -2,6 +2,7 @@ import { z } from "zod";
 import { appError } from "@/lib/app-error";
 import type { ContentTranslations } from "@/lib/content-translations";
 import type { CustomFieldConfig } from "@/lib/custom-fields";
+import type { WholesaleTierInput } from "@/lib/wholesale-pricing";
 
 export const MIGRATION_FORMAT = "cffk-catalog-migration" as const;
 export const MIGRATION_FORMAT_VERSION = 1 as const;
@@ -36,6 +37,9 @@ export type MigrationCategory = {
 export type MigrationProductSku = {
   name: string;
   price: string;
+  originalPrice?: string | null;
+  costPrice?: string | null;
+  wholesaleTiers?: WholesaleTierInput[];
   status: "ACTIVE" | "INACTIVE";
   deliveryType: LocalDeliveryType;
   fixedDeliveryContent: string | null;
@@ -55,6 +59,8 @@ export type MigrationProduct = {
   coverImage: string | null;
   translations: ContentTranslations;
   status: "DRAFT" | "ACTIVE" | "INACTIVE";
+  showSoldCount?: boolean;
+  popupNotice?: string | null;
   manualDeliveryHint: string | null;
   purchaseNote: string | null;
   sort: number;
@@ -146,9 +152,17 @@ const categorySchema = z.object({
   isFeatured: z.boolean().optional().default(false),
 });
 
+const wholesaleTierSchema = z.object({
+  minQuantity: z.number(),
+  price: z.string(),
+});
+
 const skuSchema = z.object({
   name: z.string(),
   price: z.string(),
+  originalPrice: z.string().nullable().optional().default(null),
+  costPrice: z.string().nullable().optional().default(null),
+  wholesaleTiers: z.array(wholesaleTierSchema).optional().default([]),
   status: z.enum(["ACTIVE", "INACTIVE"]),
   deliveryType: z.enum(["CARD_AUTO", "FIXED_CARD", "MANUAL", "EXPRESS"]),
   fixedDeliveryContent: z.string().nullable().optional().default(null),
@@ -168,6 +182,8 @@ const productSchema = z.object({
   coverImage: z.string().nullable().optional().default(null),
   translations: contentTranslationsSchema,
   status: z.enum(["DRAFT", "ACTIVE", "INACTIVE"]),
+  showSoldCount: z.boolean().optional().default(true),
+  popupNotice: z.string().nullable().optional().default(null),
   manualDeliveryHint: z.string().nullable().optional().default(null),
   purchaseNote: z.string().nullable().optional().default(null),
   sort: z.number(),

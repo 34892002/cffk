@@ -22,6 +22,7 @@
                 <span class="block truncate text-sm font-medium">{{ item.productName }}</span>
                 <Badge v-if="item.status" class="shrink-0" :variant="statusVariant?.(item.status)">{{ statusLabel?.(item.status) }}</Badge>
               </span>
+              <span v-if="item.skuName" class="mt-0.5 block truncate text-xs text-muted-foreground">{{ item.skuName }}</span>
               <span class="mt-1 block break-all font-mono text-[11px] leading-4 text-muted-foreground">{{ item.orderNo }}</span>
             </span>
             <span class="text-right text-xs text-muted-foreground">{{ item.amount }}<br>{{ formatDate(item.createdAt) }}</span>
@@ -45,6 +46,7 @@ import { Trash2Icon } from "@lucide/vue";
 export type OrderListItem = {
   orderNo: string;
   productName: string;
+  skuName?: string | null;
   amount: string;
   currency?: string;
   createdAt: string | Date;

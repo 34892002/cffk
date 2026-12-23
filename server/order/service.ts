@@ -4,6 +4,7 @@ import { automaticDeliveryJob, customerAddress, discountCode, order, orderDelive
 import { getProductSku } from "@/server/catalog/sku";
 import { appError } from "@/lib/app-error";
 import { BASE_CURRENCY, convertFromBaseMinor, convertToBaseMinor, formatMinor, isCurrencyCode, type CurrencyCode } from "@/lib/money";
+import { parseWholesaleTiers, resolveSkuOrderPricing } from "@/lib/wholesale-pricing";
 import { parseCustomFieldConfig, serializeCustomFieldSnapshot, validateCustomFieldValues } from "@/lib/custom-fields";
 import { getSiteSettings, storeCurrency, storeExchangeRate } from "@/server/site/public-settings";
 import { isJsonFormEmail } from "@/lib/json-form-values";
@@ -143,11 +144,14 @@ export async function createOrder(database: D1Database, input: CreateOrderInput,
     ? null
     : serializeCustomFieldSnapshot(validateCustomFieldValues(parseCustomFieldConfig(item.customFieldsJson), input.customFields, input.customFieldsVersion, input.locale));
 
-  const originalAmount = sku.price * quantity;
+  const wholesaleTiers = !isSupplier && sku.deliveryType !== "FIXED_CARD" ? parseWholesaleTiers(sku.wholesalePricingJson) : [];
+  const pricing = resolveSkuOrderPricing(sku.price, wholesaleTiers, quantity);
+  const originalAmount = pricing.baseSubtotalMinor;
   let discountId: number | null = null;
   let discountCodeValue: string | null = null;
   let discountAmount = 0;
   if (input.discountCode?.trim()) {
+    if (pricing.isWholesale) fail("DISCOUNT_CODE_NOT_STACKABLE_WITH_WHOLESALE");
     const validated = await validateDiscountForItem(db, sku, quantity, input.discountCode);
     discountId = validated.id;
     discountCodeValue = validated.code;
@@ -163,7 +167,7 @@ export async function createOrder(database: D1Database, input: CreateOrderInput,
   const site = await getSiteSettings(database);
   const currency = storeCurrency(site);
   const exchangeRate = storeExchangeRate(site);
-  const unitPrice = convertFromBaseMinor(sku.price, currency, exchangeRate);
+  const unitPrice = convertFromBaseMinor(pricing.baseUnitPriceMinor, currency, exchangeRate);
   const chargeOriginalAmount = convertFromBaseMinor(originalAmount, currency, exchangeRate);
   const chargeDiscountAmount = convertFromBaseMinor(discountAmount, currency, exchangeRate);
   const amount = Math.max(0, chargeOriginalAmount - chargeDiscountAmount);
@@ -390,6 +394,7 @@ export type QueriedOrder = {
   paymentProvider: string;
   paymentChannel: string | null;
   productName: string;
+  skuName: string | null;
   quantity: number;
   amount: string;
   currency: CurrencyCode;
@@ -414,7 +419,7 @@ export async function getOrderForQuery(database: D1Database, orderNo: string, ow
       : null;
   if (!access) return null;
   const db = createDrizzleDb(database);
-  const [record] = await db.select({ id: order.id, orderNo: order.orderNo, status: order.status, paymentStatus: order.paymentStatus, deliveryStatus: order.deliveryStatus, paymentProvider: order.paymentProvider, paymentChannel: order.paymentChannel, productName: order.productNameSnapshot, quantity: order.quantity, amount: order.amount, currency: order.currency, baseAmount: order.baseAmount, exchangeRate: order.exchangeRate, createdAt: order.createdAt }).from(order).where(and(eq(order.orderNo, normalizedOrderNo), access)).limit(1);
+  const [record] = await db.select({ id: order.id, orderNo: order.orderNo, status: order.status, paymentStatus: order.paymentStatus, deliveryStatus: order.deliveryStatus, paymentProvider: order.paymentProvider, paymentChannel: order.paymentChannel, productName: order.productNameSnapshot, productSkuName: order.productSkuNameSnapshot, quantity: order.quantity, amount: order.amount, currency: order.currency, baseAmount: order.baseAmount, exchangeRate: order.exchangeRate, createdAt: order.createdAt }).from(order).where(and(eq(order.orderNo, normalizedOrderNo), access)).limit(1);
   if (!record) return null;
   const currency = isCurrencyCode(record.currency) ? record.currency : BASE_CURRENCY;
   const deliveries = await db.select({ contentSnapshot: orderDelivery.contentSnapshot }).from(orderDelivery).where(and(eq(orderDelivery.orderId, record.id), eq(orderDelivery.status, "SUCCESS"))).orderBy(asc(orderDelivery.id));
@@ -426,6 +431,7 @@ export async function getOrderForQuery(database: D1Database, orderNo: string, ow
     paymentProvider: record.paymentProvider,
     paymentChannel: record.paymentChannel,
     productName: record.productName,
+    skuName: record.productSkuName?.trim() || null,
     quantity: record.quantity,
     amount: formatMinor(record.amount, currency),
     currency,

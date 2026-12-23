@@ -2,6 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { AppError, appError } from "@/lib/app-error";
 import { convertFromBaseMinor, formatMinor } from "@/lib/money";
+import { parseWholesaleTiers, resolveSkuOrderPricing } from "@/lib/wholesale-pricing";
 import { getSiteSettings, storeCurrency, storeExchangeRate } from "@/server/site/public-settings";
 import { discountCode, productSku, productV2 } from "@/database/drizzle/schema";
 
@@ -24,6 +25,9 @@ type PurchasableProduct = {
   price: number;
   minBuy: number;
   maxBuy: number;
+  fulfillmentSource?: string;
+  deliveryType?: string;
+  wholesalePricingJson?: string | null;
 };
 
 export type ValidatedDiscount = {
@@ -82,10 +86,13 @@ export function validateDiscountCandidate(candidate: DiscountCandidate, productI
 
 
 export async function validateDiscountForItem(database: ReturnType<typeof createDrizzleDb>, item: PurchasableProduct, quantity: number, rawCode: string) {
+  const canUseWholesale = item.fulfillmentSource !== "SUPPLIER" && item.deliveryType !== "SUPPLIER" && item.deliveryType !== "FIXED_CARD";
+  const pricing = resolveSkuOrderPricing(item.price, canUseWholesale ? parseWholesaleTiers(item.wholesalePricingJson) : [], quantity);
+  if (pricing.isWholesale) appError("DISCOUNT_CODE_NOT_STACKABLE_WITH_WHOLESALE");
   const code = typeof rawCode === "string" ? rawCode.trim().toUpperCase() : "";
   // Reject malformed input before querying D1; it cannot match a stored code.
   if (!DISCOUNT_CODE_PATTERN.test(code)) appError("DISCOUNT_CODE_NOT_FOUND");
-  const originalAmount = item.price * quantity;
+  const originalAmount = pricing.baseSubtotalMinor;
   const [candidate] = await database.select().from(discountCode).where(eq(discountCode.code, code)).limit(1);
   if (!candidate) appError("DISCOUNT_CODE_NOT_FOUND");
   return { originalAmount, ...validateDiscountCandidate(candidate, item.productId, originalAmount) };
@@ -96,7 +103,7 @@ export async function previewDiscount(database: D1Database, input: { productId: 
   const productSkuId = positiveInteger(input.productSkuId, "PRODUCT_SKU_ID");
   const requestedQuantity = positiveInteger(input.quantity, "QUANTITY");
   const db = createDrizzleDb(database);
-  const [item] = await db.select({ productId: productSku.productId, price: productSku.price, minBuy: productSku.minBuy, maxBuy: productSku.maxBuy }).from(productSku).innerJoin(productV2, eq(productSku.productId, productV2.id)).where(and(eq(productSku.id, productSkuId), eq(productSku.productId, productId), eq(productSku.status, "ACTIVE"), eq(productV2.status, "ACTIVE"))).limit(1);
+  const [item] = await db.select({ productId: productSku.productId, price: productSku.price, minBuy: productSku.minBuy, maxBuy: productSku.maxBuy, fulfillmentSource: productSku.fulfillmentSource, deliveryType: productSku.deliveryType, wholesalePricingJson: productSku.wholesalePricingJson }).from(productSku).innerJoin(productV2, eq(productSku.productId, productV2.id)).where(and(eq(productSku.id, productSkuId), eq(productSku.productId, productId), eq(productSku.status, "ACTIVE"), eq(productV2.status, "ACTIVE"))).limit(1);
   if (!item) appError("PRODUCT_NOT_AVAILABLE");
 
   const quantity = Math.max(item.minBuy, Math.min(item.maxBuy, requestedQuantity));

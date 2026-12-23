@@ -17,7 +17,7 @@
           <Alert v-if="error" variant="destructive"><AlertTitle>{{ messages.checkout.notPayableTitle }}</AlertTitle><AlertDescription>{{ error }}</AlertDescription></Alert>
           <template v-else-if="order">
             <dl class="grid grid-cols-2 gap-x-6 gap-y-5 text-sm sm:grid-cols-3">
-              <div><dt class="text-xs text-muted-foreground">{{ messages.checkout.product }}</dt><dd class="mt-1 font-medium">{{ order.productName }}</dd></div>
+              <div><dt class="text-xs text-muted-foreground">{{ messages.checkout.product }}</dt><dd class="mt-1 font-medium">{{ order.productName }}<span v-if="order.skuName" class="mt-0.5 block text-xs font-normal text-muted-foreground">{{ messages.checkout.sku }}：{{ order.skuName }}</span></dd></div>
               <div><dt class="text-xs text-muted-foreground">{{ messages.checkout.orderAmount }}</dt><dd class="mt-1 font-medium">{{ order.amount }}<CurrencyHint v-if="payableAmount === null" :currency="order.currency" /></dd></div>
               <div v-if="payableAmount !== null"><dt class="text-xs text-muted-foreground">{{ messages.checkout.scanPayment }}</dt><dd class="mt-1 font-medium">{{ formatCnyMinor(payableAmount) }}</dd></div>
               <div><dt class="text-xs text-muted-foreground">{{ messages.checkout.paymentStatusLabel }}</dt><dd class="mt-1 font-medium">{{ paymentStatusLabel(order.paymentStatus) }}</dd></div>

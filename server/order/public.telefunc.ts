@@ -15,6 +15,7 @@ export type PublicOrder = NonNullable<Awaited<ReturnType<PaymentFlowService["que
 export type AccountOrderSummary = {
   orderNo: string;
   productName: string;
+  skuName: string | null;
   amount: string;
   currency: string;
   status: PublicOrder["status"];
@@ -33,6 +34,7 @@ async function internalOnListAccountOrders(): Promise<AccountOrderList> {
   const records = await createDrizzleDb(database).select({
     orderNo: order.orderNo,
     productName: order.productNameSnapshot,
+    skuName: order.productSkuNameSnapshot,
     amount: order.amount,
     currency: order.currency,
     status: order.status,
@@ -47,6 +49,7 @@ async function internalOnListAccountOrders(): Promise<AccountOrderList> {
   return {
     orders: records.slice(0, 50).map(record => ({
       ...record,
+      skuName: record.skuName?.trim() || null,
       amount: formatMinor(record.amount, isCurrencyCode(record.currency) ? record.currency : "CNY"),
     })),
     truncated: records.length > 50,

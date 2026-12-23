@@ -31,3 +31,31 @@ export function orderCategoryHierarchy<T extends CategoryHierarchyRow>(rows: rea
 export function categoryScopeIds(rows: readonly { id: number; parentId: number | null }[], categoryId: number) {
   return [categoryId, ...rows.filter((row) => row.parentId === categoryId).map((row) => row.id)];
 }
+
+export const STOREFRONT_ALL_CATEGORY_QUERY = "all";
+
+export type StorefrontCategoryRef = { id: number; slug: string; featured?: boolean };
+
+export function resolveStorefrontCategoryId(
+  categories: readonly StorefrontCategoryRef[],
+  categoryQuery: string | null | undefined,
+): number | null {
+  const raw = typeof categoryQuery === "string" ? categoryQuery.trim().toLowerCase() : "";
+  if (raw === STOREFRONT_ALL_CATEGORY_QUERY) return null;
+  if (raw) {
+    const matched = categories.find((item) => item.slug.toLowerCase() === raw);
+    if (matched) return matched.id;
+  }
+  return categories.find((item) => item.featured)?.id ?? null;
+}
+
+export function buildStorefrontCategoryUrl(
+  categories: readonly StorefrontCategoryRef[],
+  categoryId: number | null,
+): string {
+  if (categoryId === null) {
+    return categories.some((item) => item.featured) ? `/?category=${STOREFRONT_ALL_CATEGORY_QUERY}` : "/";
+  }
+  const target = categories.find((item) => item.id === categoryId);
+  return target ? `/?category=${encodeURIComponent(target.slug)}` : "/";
+}

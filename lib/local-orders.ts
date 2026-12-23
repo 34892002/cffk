@@ -5,6 +5,7 @@ const maxOrdersPerEmail = 50;
 export type LocalOrder = {
   orderNo: string;
   productName: string;
+  skuName?: string;
   amount: string;
   createdAt: string;
 };
@@ -137,12 +138,13 @@ function sanitizeOrders(values: unknown[]): LocalOrder[] {
 function toLocalOrder(value: unknown): LocalOrder | null {
   if (!isRecord(value)) return null;
 
-  const { orderNo, productName, amount, createdAt } = value;
+  const { orderNo, productName, skuName, amount, createdAt } = value;
   if (![orderNo, productName, amount, createdAt].every(isNonEmptyString)) return null;
 
   return {
     orderNo: orderNo as string,
     productName: productName as string,
+    ...(isNonEmptyString(skuName) ? { skuName: skuName.trim() } : {}),
     amount: amount as string,
     createdAt: createdAt as string,
   };

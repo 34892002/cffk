@@ -55,7 +55,12 @@ class SqliteD1Statement {
   }
 
   execute<T = Record<string, unknown>>() {
-    const result = this.sqlite.query(this.sql).run(...this.values);
+    const query = this.sqlite.query(this.sql);
+    if (/^\s*SELECT\b/i.test(this.sql)) {
+      const results = query.all(...this.values) as T[];
+      return { success: true, results, meta: meta() };
+    }
+    const result = query.run(...this.values);
     return { success: true, results: [] as T[], meta: meta(result) };
   }
 }
