@@ -103,4 +103,43 @@ describe("two-level category hierarchy", () => {
       context.close();
     }
   });
+
+  test("orders storefront products by category hierarchy then product sort ASC and newest id DESC", async () => {
+    const context = createTestDatabase();
+    try {
+      const now = Date.now();
+      context.sqlite.query("INSERT INTO category (name, slug, status, sort, createdAt, updatedAt) VALUES ('默认分类', 'default', 'ACTIVE', 0, ?, ?)").run(now, now);
+      const fallback = context.sqlite.query("SELECT id FROM category WHERE slug = 'default'").get() as { id: number };
+
+      provideTelefuncContext({ env: { DB: context.database }, user: { id: "root" }, isAdmin: true });
+      const topLater = await onSaveCategory({ name: "二级后排", slug: "top-later", sort: 10 });
+      const topFirst = await onSaveCategory({ name: "宗门圣物", slug: "top-first", sort: 0 });
+      const childLater = await onSaveCategory({ name: "基尼", slug: "ji-ni", parentId: topFirst.id, sort: 3 });
+      const childFirst = await onSaveCategory({ name: "太美", slug: "tai-mei", parentId: topFirst.id, sort: 2 });
+
+      const add = (categoryId: number, slug: string, sort: number) =>
+        seedProduct(context.sqlite, { categoryId, slug, name: slug, sort, sku: { fixedDeliveryContent: "X" } }).productId;
+
+      add(fallback.id, "p-default", 0);
+      add(topLater.id, "p-top-later", 0);
+      add(childLater.id, "p-child-later", 0);
+      add(childFirst.id, "p-child-first-old-zero", 0);
+      add(childFirst.id, "p-child-first-new-zero", 0);
+      add(childFirst.id, "p-child-first-sort-5", 5);
+      add(topFirst.id, "p-top-first", 10);
+
+      const catalog = await getPublicCatalog(context.database);
+      expect(catalog.products.map((item) => item.slug)).toEqual([
+        "p-top-first",
+        "p-child-first-new-zero",
+        "p-child-first-old-zero",
+        "p-child-first-sort-5",
+        "p-child-later",
+        "p-top-later",
+        "p-default",
+      ]);
+    } finally {
+      context.close();
+    }
+  });
 });

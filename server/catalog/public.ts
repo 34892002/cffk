@@ -283,6 +283,7 @@ export async function getPublicCatalog(database: D1Database): Promise<PublicCata
       .select({
         id: productV2.id,
         categoryId: productV2.categoryId,
+        sort: productV2.sort,
         name: productV2.name,
         slug: productV2.slug,
         subtitle: productV2.subtitle,
@@ -293,7 +294,7 @@ export async function getPublicCatalog(database: D1Database): Promise<PublicCata
       .from(productV2)
       .innerJoin(category, and(eq(productV2.categoryId, category.id), eq(category.status, "ACTIVE")))
       .where(eq(productV2.status, "ACTIVE"))
-      .orderBy(asc(productV2.sort), asc(productV2.id)),
+      .orderBy(asc(productV2.sort), desc(productV2.id)),
   ]);
 
   const categoryIds = [...new Set(products.flatMap((item) => (item.categoryId === null ? [] : [item.categoryId])))];
@@ -332,8 +333,20 @@ export async function getPublicCatalog(database: D1Database): Promise<PublicCata
   ]);
   const cardStockBySkuId = new Map(cardStockRows.map((item) => [item.productSkuId, item.availableStock]));
 
+  const orderedCategories = orderCategoryHierarchy(categories);
+  const categoryRankById = new Map<number, number>();
+  for (const item of orderedCategories) {
+    if (item.slug !== "default") categoryRankById.set(item.id, categoryRankById.size);
+  }
+  const defaultCategoryRank = orderedCategories.length;
+  const orderedProducts = [...products].sort((a, b) => {
+    const aRank = a.categoryId === null ? defaultCategoryRank : (categoryRankById.get(a.categoryId) ?? defaultCategoryRank);
+    const bRank = b.categoryId === null ? defaultCategoryRank : (categoryRankById.get(b.categoryId) ?? defaultCategoryRank);
+    return aRank - bRank || a.sort - b.sort || b.id - a.id;
+  });
+
   return {
-    categories: orderCategoryHierarchy(categories).flatMap((item) => visibleCategoryIds.has(item.id) && item.slug !== "default"
+    categories: orderedCategories.flatMap((item) => visibleCategoryIds.has(item.id) && item.slug !== "default"
       ? [{
           id: item.id,
           name: categoryNameById.get(item.id)!,
@@ -343,7 +356,7 @@ export async function getPublicCatalog(database: D1Database): Promise<PublicCata
           featured: item.isFeatured === true,
         }]
       : []),
-    products: products.flatMap((item) => {
+    products: orderedProducts.flatMap((item) => {
       const sku = primaryByProduct.get(item.id);
       if (!sku) return [];
       const isSupplierSku = sku.fulfillmentSource === "SUPPLIER" || sku.deliveryType === "SUPPLIER";
