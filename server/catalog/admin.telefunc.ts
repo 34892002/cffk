@@ -1,5 +1,5 @@
 import { telefuncAction } from "@/server/telefunc-action";
-import { and, asc, count, eq, inArray, like, ne, or } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, like, ne, or } from "drizzle-orm";
 import { requireAdmin } from "@/server/telefunc-context";
 import { appError } from "@/lib/app-error";
 import { slugify } from "@/lib/slugify";
@@ -150,7 +150,7 @@ async function internalOnGetCatalogAdminData(input: ProductListQuery = {}) {
   if (input.status !== undefined && !productStatusSet.has(input.status)) appError("PRODUCT_STATUS_INVALID");
   if (input.categoryId !== undefined && (!Number.isInteger(input.categoryId) || input.categoryId <= 0)) appError("PRODUCT_CATEGORY_INVALID");
   const keyword = input.keyword?.trim().slice(0, 120) ?? "";
-  const categories = await db.select({ id: category.id, name: category.name, slug: category.slug, parentId: category.parentId, description: category.description, sort: category.sort, status: category.status, isFeatured: category.isFeatured, translationsJson: category.translationsJson }).from(category).orderBy(asc(category.sort), asc(category.id));
+  const categories = await db.select({ id: category.id, name: category.name, slug: category.slug, parentId: category.parentId, description: category.description, sort: category.sort, status: category.status, isFeatured: category.isFeatured, translationsJson: category.translationsJson }).from(category).orderBy(asc(category.sort), desc(category.id));
   // Filtering by a top-level category also includes its subcategories.
   const categoryScope = input.categoryId ? [input.categoryId, ...categories.filter((item) => item.parentId === input.categoryId).map((item) => item.id)] : null;
   const conditions = [

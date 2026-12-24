@@ -193,12 +193,14 @@
                 <Field v-show="editorLocale === 'zh-CN'" :data-invalid="errors.length > 0">
                   <FieldLabel for="site-order-notice">下单提示</FieldLabel>
                   <Textarea id="site-order-notice" v-bind="componentField" rows="3" placeholder="展示在下单流程中的补充说明。" :aria-invalid="errors.length > 0" />
+                  <FieldDescription>展示在商城下单按钮下方，留空时默认展示：请注意：支付金额必须和订单金额完全一致。</FieldDescription>
                   <FieldError v-if="errors.length" :errors="errors" />
                 </Field>
               </VeeField>
               <Field v-show="editorLocale !== 'zh-CN'">
                 <FieldLabel for="site-order-notice">下单提示（{{ localeLabel(editorLocale) }}）</FieldLabel>
                 <Textarea id="site-order-notice" v-model="activeTranslation.orderNotice" rows="3" maxlength="2000" placeholder="展示在下单流程中的补充说明。" />
+                <FieldDescription>展示在商城下单按钮下方，留空时默认展示：请注意：支付金额必须和订单金额完全一致。</FieldDescription>
               </Field>
             </FieldSet>
 

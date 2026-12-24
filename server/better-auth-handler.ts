@@ -8,12 +8,20 @@ import { betterAuth } from "better-auth";
 import { getAuthConfig } from "./better-auth";
 import { resolveRequestLocale, type StorefrontLocale } from "@/lib/i18n/locale";
 import { resolveAuthOrigin, rewriteRequestOrigin, withAuthNoStore } from "./auth-origin";
+import { appendSessionCookies, extractSetCookies, shouldSkipSessionMiddleware } from "./auth/session-policy";
 import { eq } from "drizzle-orm";
 import { schema } from "../database/drizzle/schema";
 import { getDrizzleDb } from "../database/drizzle";
 import { hasRoot } from "./admin";
 
 const EMAIL_LINK_PATHS = ["/sign-up/email", "/request-password-reset", "/send-verification-email", "/change-email"];
+
+export type UnverifiedUser = {
+  id: string;
+  name: string;
+  email: string;
+  pendingEmail: string | null;
+};
 
 // On Cloudflare the D1 binding is request-scoped (fresh instance per request); elsewhere it's memoized.
 function getAuth(runtime: RuntimeAdapter, publicOrigin?: string, locale?: StorefrontLocale) {
@@ -25,32 +33,46 @@ function getAuth(runtime: RuntimeAdapter, publicOrigin?: string, locale?: Storef
  * Add the Better Auth user to the context.
  * @link {@see https://better-auth.com/docs/concepts/session-management}
  */
-export async function getRequestSession(request: Request, runtime: RuntimeAdapter) {
+async function getRequestSessionWithHeaders(request: Request, runtime: RuntimeAdapter) {
   // Without a configured site URL there is no trusted public origin to rewrite
   // to; keep the request untouched instead of trusting the incoming Host.
   const publicOrigin = await resolveAuthOrigin(runtime);
   const authRequest = publicOrigin ? rewriteRequestOrigin(request, publicOrigin) : request;
-  return getAuth(runtime, publicOrigin ?? undefined).api.getSession({ headers: authRequest.headers });
+  const result = await getAuth(runtime, publicOrigin ?? undefined).api.getSession({
+    headers: authRequest.headers,
+    returnHeaders: true,
+  });
+  return {
+    data: result.response,
+    setCookies: extractSetCookies(result.headers),
+  };
+}
+
+export async function getRequestSession(request: Request, runtime: RuntimeAdapter) {
+  return (await getRequestSessionWithHeaders(request, runtime)).data;
 }
 
 export const betterAuthSessionMiddleware: UniversalMiddleware = enhance(
   // The context we add here is automatically merged into pageContext
   async (request, context, runtime) => {
-    if (!request.headers.get("cookie")) {
+    if (shouldSkipSessionMiddleware(new URL(request.url).pathname) || !request.headers.get("cookie")) {
       return {
         ...context,
         user: null,
         isAdmin: false,
+        unverifiedUser: null,
       };
     }
 
     try {
-      const data = await getRequestSession(request, runtime);
+      const { data, setCookies } = await getRequestSessionWithHeaders(request, runtime);
       const userId = data?.user?.id;
       const [account] = userId
         ? await getDrizzleDb(runtime)
             .select({
               disabledAt: schema.user.disabledAt,
+              emailVerified: schema.user.emailVerified,
+              emailChangePendingEmail: schema.user.emailChangePendingEmail,
               rootUserId: schema.adminBootstrap.userId,
             })
             .from(schema.user)
@@ -59,18 +81,37 @@ export const betterAuthSessionMiddleware: UniversalMiddleware = enhance(
             .limit(1)
         : [];
       const isDisabled = Boolean(account?.disabledAt);
-      return {
+      const isVerified = Boolean(account?.emailVerified);
+      const verifiedUser = !isDisabled && isVerified && data?.user
+        ? { ...data.user, emailVerified: true }
+        : null;
+      const unverifiedUser: UnverifiedUser | null = !isDisabled && !isVerified && data?.user
+        ? {
+            id: data.user.id,
+            name: data.user.name,
+            email: data.user.email,
+            pendingEmail: account?.emailChangePendingEmail ?? null,
+          }
+        : null;
+      const sessionContext = {
         ...context,
-        // Disabled accounts are treated as signed out, including existing sessions.
-        user: isDisabled ? null : data?.user ?? null,
-        isAdmin: !isDisabled && account?.rootUserId === userId,
+        // Disabled or unverified accounts are excluded from business user context.
+        user: verifiedUser,
+        isAdmin: Boolean(verifiedUser) && account?.rootUserId === userId,
+        unverifiedUser,
       };
+      if (!isDisabled && setCookies.length > 0) {
+        Object.assign(context, sessionContext);
+        return (response: Response) => (response ? appendSessionCookies(response, setCookies) : response);
+      }
+      return sessionContext;
     } catch (error) {
       console.debug("betterAuthSessionMiddleware:", error);
       return {
         ...context,
         user: null,
         isAdmin: false,
+        unverifiedUser: null,
       };
     }
   },

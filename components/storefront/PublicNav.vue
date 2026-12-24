@@ -33,7 +33,10 @@
       <SunIcon v-if="theme === 'light'" />
       <MoonIcon v-else />
     </Button>
-    <template v-if="!user">
+    <template v-if="!user && unverifiedUser">
+      <Button size="sm" variant="outline" as-child><a href="/verify-email">{{ messages.nav.verifyEmail }}</a></Button>
+    </template>
+    <template v-else-if="!user">
       <Button size="sm" as-child><a href="/login">{{ messages.nav.signIn }}</a></Button>
     </template>
     <template v-else>
@@ -75,6 +78,7 @@ type PublicUser = { id: string; name?: string | null; email?: string | null };
 
 const pageContext = usePageContext() as ReturnType<typeof usePageContext> & { user?: PublicUser | null };
 const user = pageContext.user ?? null;
+const unverifiedUser = pageContext.unverifiedUser ?? null;
 const currentUserName = computed(() => user?.name?.trim() || user?.email || messages.value.nav.account);
 const userInitials = computed(() => currentUserName.value.slice(0, 1).toUpperCase());
 const signingOut = ref(false);

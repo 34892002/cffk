@@ -47,6 +47,9 @@ export const zhCNErrorMessages: Record<string, string> = {
   ADMIN_USER_CREATE_FAILED: "添加用户失败，邮箱可能已被使用。",
   ADMIN_USER_UPDATE_FAILED: "更新用户失败，请稍后重试。",
   ADMIN_ROOT_USER_STATUS_CHANGE_FORBIDDEN: "不能禁用 Root 账号。",
+  ADMIN_USER_DELETE_REJECTED: "该用户有关联订单或媒体记录，不能删除，请改为禁用。",
+  ADMIN_ROOT_USER_DELETE_FORBIDDEN: "不能删除 Root 账号。",
+  ADMIN_SELF_DELETE_FORBIDDEN: "不能删除当前登录的账号。",
 
   CATEGORY_NAME_REQUIRED: "分类名称不能为空。",
   CATEGORY_NAME_TOO_LONG: "分类名称不能超过 120 个字符。",

@@ -15,7 +15,7 @@ function body(code: string, message: string, data: unknown = null) { return { co
 async function requireRoot(context: Context<{ Bindings: Bindings }>): Promise<{ id: string } | null | false> {
   const runtime = { runtime: "workerd", env: context.env } as unknown as RuntimeAdapter;
   const session = await getRequestSession(context.req.raw, runtime);
-  if (!session?.user) return null;
+  if (!session?.user || !session.user.emailVerified) return null;
   return (await isRoot(runtime, session.user.id)) ? { id: session.user.id } : false;
 }
 

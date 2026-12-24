@@ -15,6 +15,10 @@
             <Label for="password"><span class="text-destructive">*</span> 密码</Label>
             <Input id="password" v-model="password" type="password" autocomplete="current-password" placeholder="请输入密码" required />
           </div>
+          <div class="flex items-center gap-2">
+            <Checkbox id="admin-remember-me" :model-value="rememberMe" @update:model-value="rememberMe = $event === true" />
+            <Label for="admin-remember-me" class="cursor-pointer font-normal">在此设备保持登录 30 天</Label>
+          </div>
           <div v-if="turnstileSiteKey" ref="turnstileElement" class="min-h-16" />
           <Alert v-if="error" variant="destructive" role="alert">
             <AlertTitle>无法登录后台</AlertTitle>
@@ -33,6 +37,7 @@
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { authClient } from "@/lib/auth-client";
@@ -45,6 +50,7 @@ import { usePageContext } from "vike-vue/usePageContext";
 const pageContext = usePageContext();
 const email = ref("");
 const password = ref("");
+const rememberMe = ref(false);
 const error = ref(pageContext.urlParsed.search.error === "ADMIN_ACCESS_REQUIRED"
   ? "该账号已登录，但没有后台管理员权限。"
   : null);
@@ -75,6 +81,7 @@ async function onSubmit() {
     const res = await authClient.signIn.email({
       email: email.value,
       password: password.value,
+      rememberMe: rememberMe.value,
       fetchOptions: {
         headers: turnstileHeaders(),
       },

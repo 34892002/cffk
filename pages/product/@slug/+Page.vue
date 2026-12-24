@@ -139,7 +139,7 @@
                     </label>
                   </div>
                   <div v-if="checkoutTurnstileEnabled && turnstileSiteKey" ref="turnstileElement" class="min-h-16" />
-                </CardContent><CardFooter class="flex-col items-stretch gap-3"><Button type="submit" :loading="loading" :disabled="loading || isOutOfStock || !methods.length">{{ loading ? messages.productCheckout.processingOrder : isOutOfStock ? messages.storefront.outOfStock : requiresPayment ? messages.productCheckout.submitAndPay : messages.productCheckout.createFreeOrder }}</Button><p class="text-xs text-muted-foreground">{{ messages.productCheckout.paymentAmountNotice }}</p></CardFooter>
+                </CardContent><CardFooter class="flex-col items-stretch gap-3"><Button type="submit" :loading="loading" :disabled="loading || isOutOfStock || !methods.length">{{ loading ? messages.productCheckout.processingOrder : isOutOfStock ? messages.storefront.outOfStock : requiresPayment ? messages.productCheckout.submitAndPay : messages.productCheckout.createFreeOrder }}</Button><p class="whitespace-pre-line wrap-break-word text-xs text-muted-foreground">{{ checkoutOrderNotice }}</p></CardFooter>
               </form>
             </Card>
           </aside>
@@ -230,7 +230,7 @@ import { customFieldInputText } from "@/lib/custom-fields";
 import { useTurnstile } from "@/lib/use-turnstile";
 import { onCreateAddress, onListAddresses } from "@/server/address/index.telefunc";
 import { onPreviewDiscount } from "@/server/discount/preview.telefunc";
-import { pickLocalizedOptionalText, pickLocalizedText } from "@/lib/i18n/localized-text";
+import { pickLocalizedOptionalText, pickLocalizedText, type LocalizedNullableText } from "@/lib/i18n/localized-text";
 import { onCreatePayment } from "@/server/payment/checkout.telefunc";
 import type { PaymentChannel } from "@/server/payment/registry";
 import type { Data } from "./+data.server";
@@ -248,8 +248,14 @@ function customFieldPlaceholder(field: Data["customFields"][number]) { return pi
 function customFieldOptionLabel(option: Data["customFields"][number]["options"][number]) { return pickLocalizedText(option.label, locale.value); }
 function setCustomFieldValue(id: string, value: unknown) { customFieldValues[id] = customFieldInputText(value); }
 function customFieldText(id: string) { return customFieldInputText(customFieldValues[id]); }
-const pageContext = usePageContext() as ReturnType<typeof usePageContext> & { user?: { id: string; email?: string | null } | null };
+const pageContext = usePageContext() as ReturnType<typeof usePageContext> & { user?: { id: string; email?: string | null } | null; site?: { orderNotice?: LocalizedNullableText | null } | null };
 const user = pageContext.user ?? null;
+const checkoutOrderNotice = computed(() => {
+  const configured = pageContext.site?.orderNotice
+    ? pickLocalizedOptionalText(pageContext.site.orderNotice, locale.value)?.trim()
+    : null;
+  return configured || messages.value.productCheckout.paymentAmountNotice;
+});
 const {
   element: turnstileElement,
   siteKey: turnstileSiteKey,

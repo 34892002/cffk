@@ -3,7 +3,7 @@ import { getTurnstileConfig } from "@/lib/turnstile-config";
 import type { StorefrontLocale } from "@/lib/i18n/locale";
 import type { RuntimeAdapter } from "@universal-middleware/core";
 import { betterAuth, type BetterAuthOptions } from "better-auth";
-import { APIError, createAuthMiddleware } from "better-auth/api";
+import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import { drizzleAdapter } from "@better-auth/drizzle-adapter";
 import { eq, sql } from "drizzle-orm";
 import { captcha, twoFactor } from "better-auth/plugins";
@@ -12,9 +12,18 @@ import { schema } from "../database/drizzle/schema";
 import { dispatchPush } from "./push/service";
 import { allowPasswordResetRequest } from "./auth/reset-rate-limit";
 import { requestEmailChange } from "./auth/email-change";
+import { AUTH_SESSION_CONFIG, clearStaleDontRememberOnSignIn } from "./auth/session-policy";
+import { allowUnverifiedVerificationEmail, recordPendingUnverifiedEmailChange } from "./auth/verification-rate-limit";
 import { getSiteSettings } from "./site/public-settings";
 
 const APP_NAME = "CFFK 发卡";
+const VERIFIED_ONLY_AUTH_PATHS = new Set([
+  "/update-user",
+  "/change-password",
+  "/two-factor/enable",
+  "/two-factor/disable",
+  "/two-factor/get-totp-uri",
+]);
 
 type AuthRuntimeEnv = Record<string, unknown> & { DB?: D1Database };
 
@@ -79,15 +88,14 @@ export function getAuthConfig(runtime?: RuntimeAdapter, publicOrigin?: string, o
       },
     }),
     session: {
-      cookieCache: {
-        enabled: true,
-        maxAge: 60,
-      },
+      expiresIn: AUTH_SESSION_CONFIG.expiresIn,
+      updateAge: AUTH_SESSION_CONFIG.updateAge,
+      cookieCache: { ...AUTH_SESSION_CONFIG.cookieCache },
     },
     emailAndPassword: {
       enabled: true,
-      autoSignIn: false,
-      requireEmailVerification: true,
+      autoSignIn: !options.allowSetupRegistration,
+      requireEmailVerification: false,
       revokeSessionsOnPasswordReset: true,
       sendResetPassword: async ({ user, url }) => {
         await deliverAuthEmail("PASSWORD_RESET", user.email, url);
@@ -95,7 +103,7 @@ export function getAuthConfig(runtime?: RuntimeAdapter, publicOrigin?: string, o
     },
     emailVerification: {
       sendOnSignUp: true,
-      sendOnSignIn: true,
+      sendOnSignIn: false,
       autoSignInAfterVerification: true,
       sendVerificationEmail: async ({ user, url }, request) => {
         if (request?.headers.get("x-cffk-admin-create-user") === "1") return;
@@ -103,8 +111,11 @@ export function getAuthConfig(runtime?: RuntimeAdapter, publicOrigin?: string, o
       },
       afterEmailVerification: async (user) => {
         await getDrizzleDb(runtime).update(schema.user)
-          .set({ emailChangeRequestedAt: new Date(), emailChangePendingEmail: null })
-          .where(sql`${schema.user.id} = ${user.id} AND ${schema.user.emailChangePendingEmail} = ${user.email}`);
+          .set({
+            emailChangeRequestedAt: sql`CASE WHEN ${schema.user.emailChangePendingEmail} = ${user.email} THEN ${Date.now()} ELSE ${schema.user.emailChangeRequestedAt} END`,
+            emailChangePendingEmail: null,
+          })
+          .where(eq(schema.user.id, user.id));
       },
     },
     // Runs after credentials are verified, so anonymous probes cannot use the
@@ -139,13 +150,66 @@ export function getAuthConfig(runtime?: RuntimeAdapter, publicOrigin?: string, o
           return;
         }
 
+        if (VERIFIED_ONLY_AUTH_PATHS.has(ctx.path)) {
+          const session = await getSessionFromCtx(ctx);
+          if (session?.user && !session.user.emailVerified) {
+            throw new APIError("FORBIDDEN", { code: "EMAIL_NOT_VERIFIED", message: "Verify your email address first." });
+          }
+          return;
+        }
+
+        if (ctx.path === "/send-verification-email") {
+          if (!database) throw new APIError("INTERNAL_SERVER_ERROR", { message: "Verification email settings are unavailable." });
+
+          const session = await getSessionFromCtx(ctx);
+          if (session?.user?.id) {
+            if (session.user.emailVerified) return;
+            const decision = await allowUnverifiedVerificationEmail(database, `user:${session.user.id}`);
+            if (!decision.allowed) {
+              throw new APIError("TOO_MANY_REQUESTS", {
+                code: decision.reason === "COOLDOWN" ? "VERIFICATION_EMAIL_COOLDOWN" : "VERIFICATION_EMAIL_RATE_LIMITED",
+                message: decision.reason === "COOLDOWN" ? "Please wait 60 seconds before resending." : "Verification email rate limit exceeded.",
+              });
+            }
+            return;
+          }
+
+          const email = typeof ctx.body?.email === "string" ? ctx.body.email.trim().toLowerCase() : "";
+          if (email) {
+            const decision = await allowUnverifiedVerificationEmail(database, `email:${email}`);
+            if (!decision.allowed) {
+              throw new APIError("TOO_MANY_REQUESTS", {
+                code: decision.reason === "COOLDOWN" ? "VERIFICATION_EMAIL_COOLDOWN" : "VERIFICATION_EMAIL_RATE_LIMITED",
+                message: decision.reason === "COOLDOWN" ? "Please wait 60 seconds before resending." : "Verification email rate limit exceeded.",
+              });
+            }
+          }
+          return;
+        }
+
         if (ctx.path === "/change-email") {
           if (!database) throw new APIError("INTERNAL_SERVER_ERROR", { message: "Email change settings are unavailable." });
 
-          const userId = ctx.context.session?.user.id;
+          const session = await getSessionFromCtx(ctx);
+          const userId = session?.user.id;
           const newEmail = typeof ctx.body?.newEmail === "string" ? ctx.body.newEmail.trim().toLowerCase() : "";
           if (!userId) throw new APIError("UNAUTHORIZED", { message: "Authentication is required." });
           if (!newEmail) throw new APIError("BAD_REQUEST", { message: "A new email is required." });
+          if (newEmail === session.user.email.toLowerCase()) {
+            throw new APIError("BAD_REQUEST", { code: "EMAIL_IS_THE_SAME", message: "Email is the same." });
+          }
+
+          if (!session.user.emailVerified) {
+            const decision = await allowUnverifiedVerificationEmail(database, `user:${userId}`);
+            if (!decision.allowed) {
+              throw new APIError("TOO_MANY_REQUESTS", {
+                code: decision.reason === "COOLDOWN" ? "VERIFICATION_EMAIL_COOLDOWN" : "VERIFICATION_EMAIL_RATE_LIMITED",
+                message: decision.reason === "COOLDOWN" ? "Please wait 60 seconds before resending." : "Verification email rate limit exceeded.",
+              });
+            }
+            await recordPendingUnverifiedEmailChange(database, userId, newEmail);
+            return;
+          }
 
           if (!(await requestEmailChange(database, userId, newEmail))) {
             throw new APIError("TOO_MANY_REQUESTS", { message: "Email change request rate limit exceeded." });
@@ -161,6 +225,7 @@ export function getAuthConfig(runtime?: RuntimeAdapter, publicOrigin?: string, o
           throw new APIError("FORBIDDEN", { message: REGISTRATION_DISABLED_MESSAGE });
         }
       }),
+      after: clearStaleDontRememberOnSignIn,
     },
     user: {
       changeEmail: {

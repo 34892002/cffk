@@ -47,6 +47,9 @@ export const zhTWErrorMessages: Record<string, string> = {
   ADMIN_USER_CREATE_FAILED: "新增使用者失敗，電子郵件可能已被使用。",
   ADMIN_USER_UPDATE_FAILED: "更新使用者失敗，請稍後再試。",
   ADMIN_ROOT_USER_STATUS_CHANGE_FORBIDDEN: "不能停用 Root 帳號。",
+  ADMIN_USER_DELETE_REJECTED: "該使用者有關聯訂單或媒體記錄，不能刪除，請改為停用。",
+  ADMIN_ROOT_USER_DELETE_FORBIDDEN: "不能刪除 Root 帳號。",
+  ADMIN_SELF_DELETE_FORBIDDEN: "不能刪除目前登入的帳號。",
 
   CATEGORY_NAME_REQUIRED: "分類名稱不能為空。",
   CATEGORY_NAME_TOO_LONG: "分類名稱不能超過 120 個字元。",

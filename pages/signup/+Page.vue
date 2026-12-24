@@ -63,6 +63,7 @@
 import { toTypedSchema } from "@vee-validate/zod";
 import { Field as VeeField, useForm } from "vee-validate";
 
+import { navigate } from "vike/client/router";
 import { usePageContext } from "vike-vue/usePageContext";
 import { onMounted } from "vue";
 import { toast } from "vue-sonner";
@@ -113,14 +114,28 @@ const submit = handleSubmit(async ({ confirmPassword: _confirmPassword, ...input
     return;
   }
   try {
-    const result = await authClient.signUp.email({ ...input, ...(turnstileToken.value ? { fetchOptions: { headers: turnstileHeaders() } } : {}) });
+    const result = await authClient.signUp.email({
+      ...input,
+      rememberMe: false,
+      ...(turnstileToken.value ? { fetchOptions: { headers: turnstileHeaders() } } : {}),
+    });
     if (result.error) {
       resetTurnstile();
-      toast.error(classifyAuthError(result.error) === "captcha" ? messages.value.auth.signup.captchaFailed : messages.value.auth.signup.failed);
+      const errorRecord = result.error as { code?: unknown; status?: unknown };
+      const code = typeof errorRecord.code === "string" ? errorRecord.code.trim().toUpperCase() : "";
+      if (classifyAuthError(result.error) === "captcha") {
+        toast.error(messages.value.auth.signup.captchaFailed);
+        return;
+      }
+      if (code === "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL" || code === "USER_ALREADY_EXISTS" || errorRecord.status === 422) {
+        toast.error(messages.value.auth.signup.emailAlreadyExists);
+        return;
+      }
+      toast.error(messages.value.auth.signup.failed);
       return;
     }
     toast.success(messages.value.auth.signup.submitted);
-    resetTurnstile();
+    await navigate("/verify-email");
   } catch {
     resetTurnstile();
     toast.error(messages.value.auth.signup.requestFailed);

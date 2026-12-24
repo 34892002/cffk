@@ -7,8 +7,10 @@ import { recordScheduledMaintenanceFailure } from "./scheduled-task-log";
 import { reconcilePendingAlipayPayments } from "./payment/reconciliation-service";
 import { processPendingSupplierOrders } from "./supplier/process";
 import { runSupplierMaintenance } from "./supplier/maintenance";
+import { pruneExpiredVerifications, pruneUnverifiedUsers, UNVERIFIED_USER_RETENTION_MS } from "./user/cleanup";
 
 export const ORDER_PAYMENT_TIMEOUT_MS = 30 * 60 * 1000;
+export { UNVERIFIED_USER_RETENTION_MS };
 
 export async function runScheduledMaintenance(database: D1Database, runtime: Record<string, unknown>, now = new Date()) {
   const startedAt = now;
@@ -16,6 +18,7 @@ export async function runScheduledMaintenance(database: D1Database, runtime: Rec
   let reconciliation: Awaited<ReturnType<typeof reconcilePendingAlipayPayments>> | null = null;
   let orderCleanup: Awaited<ReturnType<typeof closeExpiredPendingOrders>> | null = null;
   let recoveryChallengeCleanup: number | null = null;
+  let unverifiedUserCleanup: { deletedUsers: number; deletedVerifications: number } | null = null;
   let automaticDelivery: Awaited<ReturnType<typeof processPendingAutomaticDeliveries>> | null = null;
   let orderEvents: Awaited<ReturnType<typeof processOrderEvents>> | null = null;
   let pushRetry: Awaited<ReturnType<typeof retryDuePushes>> | null = null;
@@ -65,6 +68,19 @@ export async function runScheduledMaintenance(database: D1Database, runtime: Rec
       failedTasks += 1;
       failures.push(`恢复码清理: ${errorMessage(cause)}`);
       reportUnexpectedServerError("scheduled-recovery-challenge-cleanup", cause);
+    }
+
+    attemptedTasks += 1;
+    try {
+      const [{ deleted: deletedUsers }, deletedVerifications] = await Promise.all([
+        pruneUnverifiedUsers(database, { olderThanMs: UNVERIFIED_USER_RETENTION_MS, now }),
+        pruneExpiredVerifications(database, now),
+      ]);
+      unverifiedUserCleanup = { deletedUsers, deletedVerifications };
+    } catch (cause) {
+      failedTasks += 1;
+      failures.push(`未验证用户清理: ${errorMessage(cause)}`);
+      reportUnexpectedServerError("scheduled-unverified-user-cleanup", cause);
     }
   }
 
@@ -128,7 +144,7 @@ export async function runScheduledMaintenance(database: D1Database, runtime: Rec
     }
   }
 
-  return { runFiveMinuteMaintenance, reconciliation, orderCleanup, automaticDelivery, supplierOrders, supplierMaintenance, orderEvents, pushRetry, recoveryChallengeCleanup };
+  return { runFiveMinuteMaintenance, reconciliation, orderCleanup, automaticDelivery, supplierOrders, supplierMaintenance, orderEvents, pushRetry, recoveryChallengeCleanup, unverifiedUserCleanup };
 }
 
 function errorMessage(cause: unknown) {

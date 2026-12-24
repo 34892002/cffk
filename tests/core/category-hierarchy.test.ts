@@ -71,4 +71,36 @@ describe("two-level category hierarchy", () => {
       context.close();
     }
   });
+
+  test("orders storefront and admin categories by sort ASC then newest id DESC", async () => {
+    const context = createTestDatabase();
+    try {
+      provideTelefuncContext({ env: { DB: context.database }, user: { id: "root" }, isAdmin: true });
+      const topLater = await onSaveCategory({ name: "二级后排", slug: "top-later", sort: 10 });
+      const topOldZero = await onSaveCategory({ name: "旧零排序", slug: "top-old-zero", sort: 0 });
+      const topNewZero = await onSaveCategory({ name: "宗门圣物", slug: "top-new-zero", sort: 0 });
+      const childLater = await onSaveCategory({ name: "基尼", slug: "ji-ni", parentId: topNewZero.id, sort: 3 });
+      const childFirstOld = await onSaveCategory({ name: "太美-旧", slug: "tai-mei-old", parentId: topNewZero.id, sort: 2 });
+      const childFirstNew = await onSaveCategory({ name: "太美-新", slug: "tai-mei-new", parentId: topNewZero.id, sort: 2 });
+
+      addProduct(context, topLater.id, "p-top-later");
+      addProduct(context, topOldZero.id, "p-top-old-zero");
+      addProduct(context, childLater.id, "p-child-later");
+      addProduct(context, childFirstOld.id, "p-child-first-old");
+      addProduct(context, childFirstNew.id, "p-child-first-new");
+
+      const expectedIds = [
+        topNewZero.id,
+        childFirstNew.id,
+        childFirstOld.id,
+        childLater.id,
+        topOldZero.id,
+        topLater.id,
+      ];
+      expect((await onGetCatalogAdminData()).categories.map((item) => item.id)).toEqual(expectedIds);
+      expect((await getPublicCatalog(context.database)).categories.map((item) => item.id)).toEqual(expectedIds);
+    } finally {
+      context.close();
+    }
+  });
 });

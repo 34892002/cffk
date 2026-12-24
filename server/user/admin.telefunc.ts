@@ -5,6 +5,7 @@ import { createServerAuth } from "@/server/better-auth";
 import { appError } from "@/lib/app-error";
 import { requireAdmin } from "@/server/telefunc-context";
 import { telefuncAction } from "@/server/telefunc-action";
+import { cleanupAllUnverifiedUsers, countEligibleUnverifiedUsers, deleteSingleAdminUser, pruneExpiredVerifications } from "./cleanup";
 
 function text(value: unknown, code: string, maxLength: number) {
   if (typeof value !== "string") appError(code);
@@ -13,16 +14,22 @@ function text(value: unknown, code: string, maxLength: number) {
   return normalized;
 }
 
-async function internalOnGetAdminUsers(input?: { query?: string; page?: number; pageSize?: number }) {
-  const { db } = requireAdmin();
+async function internalOnGetAdminUsers(input?: { query?: string; page?: number; pageSize?: number; emailVerified?: "all" | "verified" | "unverified" }) {
+  const { database, db } = requireAdmin();
   const page = Math.max(1, Math.floor(input?.page ?? 1));
   const pageSize = Math.min(100, Math.max(10, Math.floor(input?.pageSize ?? 20)));
   const query = input?.query?.trim().slice(0, 128);
+  const verificationFilter = input?.emailVerified === "verified"
+    ? eq(user.emailVerified, true)
+    : input?.emailVerified === "unverified"
+      ? eq(user.emailVerified, false)
+      : undefined;
   const where = and(
     isNull(adminBootstrap.userId),
+    verificationFilter,
     query ? or(like(user.name, `%${query}%`), like(user.email, `%${query}%`)) : undefined,
   );
-  const [users, totalRows] = await Promise.all([
+  const [users, totalRows, unverifiedCount] = await Promise.all([
     db.select({
       id: user.id,
       name: user.name,
@@ -42,11 +49,13 @@ async function internalOnGetAdminUsers(input?: { query?: string; page?: number; 
       .from(user)
       .leftJoin(adminBootstrap, and(eq(adminBootstrap.id, 1), eq(adminBootstrap.userId, user.id)))
       .where(where),
+    countEligibleUnverifiedUsers(database),
   ]);
 
   return {
     users,
     total: totalRows[0]?.value ?? 0,
+    unverifiedCount,
     page,
     pageSize,
   };
@@ -138,7 +147,24 @@ async function internalOnSetAdminUserDisabled(input: { userId?: unknown; disable
   }
 }
 
+async function internalOnDeleteAdminUser(input: { userId?: unknown }) {
+  const { database, adminUserId } = requireAdmin();
+  const userId = text(input?.userId, "ADMIN_USER_NOT_FOUND", 255);
+  await deleteSingleAdminUser(database, userId, adminUserId);
+}
+
+async function internalOnCleanupUnverifiedUsers() {
+  const { database } = requireAdmin();
+  const [{ deleted }] = await Promise.all([
+    cleanupAllUnverifiedUsers(database),
+    pruneExpiredVerifications(database),
+  ]);
+  return { deleted };
+}
+
 export const onGetAdminUsers = telefuncAction(internalOnGetAdminUsers);
 export const onCreateAdminUser = telefuncAction(internalOnCreateAdminUser);
 export const onUpdateAdminUser = telefuncAction(internalOnUpdateAdminUser);
 export const onSetAdminUserDisabled = telefuncAction(internalOnSetAdminUserDisabled);
+export const onDeleteAdminUser = telefuncAction(internalOnDeleteAdminUser);
+export const onCleanupUnverifiedUsers = telefuncAction(internalOnCleanupUnverifiedUsers);

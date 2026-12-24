@@ -13,7 +13,12 @@ export function guard(pageContext: PageContextServer) {
 
     const loginPath = `/${adminPath}`;
     const pathname = pageContext.urlPathname.replace(/\/$/, "");
-    if (pathname === loginPath) return;
+    if (pathname === loginPath) {
+      if (pageContext.user && pageContext.isAdmin) {
+        throw redirect(`${loginPath}/dash`);
+      }
+      return;
+    }
 
     if (!pageContext.user) {
       throw redirect(loginPath);

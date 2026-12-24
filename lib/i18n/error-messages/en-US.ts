@@ -47,6 +47,9 @@ export const enUSErrorMessages: Record<string, string> = {
   ADMIN_USER_CREATE_FAILED: "Could not add the user. The email may already be in use.",
   ADMIN_USER_UPDATE_FAILED: "Could not update the user. Please try again later.",
   ADMIN_ROOT_USER_STATUS_CHANGE_FORBIDDEN: "The root account cannot be disabled.",
+  ADMIN_USER_DELETE_REJECTED: "This user has related orders or media records and cannot be deleted. Disable the account instead.",
+  ADMIN_ROOT_USER_DELETE_FORBIDDEN: "The root account cannot be deleted.",
+  ADMIN_SELF_DELETE_FORBIDDEN: "You cannot delete the currently signed-in account.",
 
   CATEGORY_NAME_REQUIRED: "Category name is required.",
   CATEGORY_NAME_TOO_LONG: "Category name cannot exceed 120 characters.",

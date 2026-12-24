@@ -14,7 +14,7 @@ export function orderCategoryHierarchy<T extends CategoryHierarchyRow>(rows: rea
     if (list) list.push(row);
     else byParent.set(key, [row]);
   }
-  const sortRows = (list: T[]) => [...list].sort((a, b) => a.sort - b.sort || a.id - b.id);
+  const sortRows = (list: T[]) => [...list].sort((a, b) => a.sort - b.sort || b.id - a.id);
 
   const ordered: T[] = [];
   for (const parent of sortRows(byParent.get(null) ?? [])) {

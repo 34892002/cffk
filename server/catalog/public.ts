@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { card, category, order, productV2, productSku } from "@/database/drizzle/schema";
 import { CATEGORY_TRANSLATION_FIELDS, PRODUCT_TRANSLATION_FIELDS, SKU_TRANSLATION_FIELDS, readContentTranslations, type ContentTranslations } from "@/lib/content-translations";
@@ -271,13 +271,14 @@ export async function getPublicCatalog(database: D1Database): Promise<PublicCata
         name: category.name,
         slug: category.slug,
         parentId: category.parentId,
+        sort: category.sort,
         description: category.description,
         isFeatured: category.isFeatured,
         translationsJson: category.translationsJson,
       })
       .from(category)
       .where(eq(category.status, "ACTIVE"))
-      .orderBy(asc(category.sort), asc(category.id)),
+      .orderBy(asc(category.sort), desc(category.id)),
     db
       .select({
         id: productV2.id,

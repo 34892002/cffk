@@ -1,4 +1,4 @@
-import { asc, eq } from "drizzle-orm";
+import { asc, desc, eq } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import {
   card,
@@ -427,7 +427,7 @@ export async function exportMigrationData(
 
   const needAllCategories = scopes.categories || scopes.products;
   const categoryRows = needAllCategories
-    ? await db.select().from(category).orderBy(asc(category.sort), asc(category.id))
+    ? await db.select().from(category).orderBy(asc(category.sort), desc(category.id))
     : [];
 
   if (scopes.categories) {

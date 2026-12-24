@@ -12,6 +12,12 @@ declare global {
     interface PageContext {
       // Set by `betterAuthSessionMiddleware`; only `user` is passed to public clients.
       user?: User | null;
+      unverifiedUser?: {
+        id: string;
+        name: string;
+        email: string;
+        pendingEmail: string | null;
+      } | null;
       // Server-side authorization state. Never include this in global `passToClient`.
       isAdmin?: boolean;
       rootInitialized?: boolean;
