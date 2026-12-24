@@ -30,7 +30,7 @@ export const enUSErrorMessages: Record<string, string> = {
   SITE_FOOTER_CODE_FORBIDDEN_TAG: "Footer code cannot contain html, head, body, or doctype document structure tags.",
   SITE_TIMEZONE_INVALID: "The site timezone is invalid.",
   SITE_SETTINGS_NOT_FOUND: "Site settings were not found.",
-  REGISTRATION_SMTP_REQUIRED: "Enable SMTP email before turning on registration.",
+  REGISTRATION_EMAIL_REQUIRED: "Configure and enable an email channel before turning on registration.",
 
   ADMIN_NOT_FOUND: "The administrator account does not exist.",
   ADMIN_SELF_STATUS_CHANGE_FORBIDDEN: "You cannot disable your own administrator access.",

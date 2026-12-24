@@ -93,6 +93,20 @@ export function parseStoredEmailProviderConfig(json: string) {
   return normalizedConfig(config);
 }
 
+export function isEmailProviderKind(value: string): value is EmailProviderKind {
+  return value === "API" || value === "SMTP" || value === "CLOUDFLARE";
+}
+
+export function isValidEmailProviderConfig(provider: string, configJson: string): boolean {
+  if (!isEmailProviderKind(provider)) return false;
+  try {
+    parseEmailProviderConfigForKind(provider, configJson);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function parseEmailProviderConfigForKind(provider: EmailProviderKind, json: string) {
   const definition = getEmailProviderDefinition(provider);
   const config = parseStoredEmailProviderConfig(json);

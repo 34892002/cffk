@@ -40,7 +40,7 @@ import { validateSiteSettingsInput } from "@/lib/validators/site";
 import { emailTemplateDefinitions, getEmailTemplateDefinition } from "@/server/email/template-definitions";
 import { rebasePaymentUrl } from "@/server/payment/admin.telefunc";
 import { getPaymentUrlDefaults, getPaymentUrlPaths, getProviderDefinition, parseProviderConfig } from "@/server/payment/registry";
-import { parseEmailProviderConfigForKind, type EmailProviderKind } from "@/server/push/provider-definitions";
+import { isValidEmailProviderConfig, parseEmailProviderConfigForKind, type EmailProviderKind } from "@/server/push/provider-definitions";
 import { parseTelegramProviderConfig } from "@/server/push/telegram-provider";
 import { parseThirdPartyProviderConfig } from "@/server/push/third-party-provider";
 import { invalidateSiteSettings } from "@/server/site/public-settings";
@@ -567,28 +567,29 @@ export async function planConfigMigration(
     recordCount(counts.pushChannels, action);
   }
 
-  // Determine whether an SMTP email channel will be enabled after this import.
-  const finalEmailState = new Map<number, { provider: string; isEnabled: boolean }>();
+  // Determine whether a valid EMAIL channel will be enabled after this import.
+  const finalEmailState = new Map<number, { provider: string; isEnabled: boolean; configJson: string }>();
   for (const row of existingPushRows) {
     if (row.channel !== "EMAIL") continue;
     finalEmailState.set(row.id, {
       provider: row.provider,
       isEnabled: disableExistingPushChannels.has("EMAIL") ? false : row.isEnabled === true,
+      configJson: row.configJson,
     });
   }
-  let willHaveEnabledSmtp = false;
+  let willHaveEnabledEmail = false;
   for (const item of plannedPushChannels) {
     if (item.channel !== "EMAIL") continue;
     if (item.existingId !== undefined) {
-      finalEmailState.set(item.existingId, { provider: item.provider, isEnabled: item.isEnabled });
-    } else if (item.provider === "SMTP" && item.isEnabled) {
-      willHaveEnabledSmtp = true;
+      finalEmailState.set(item.existingId, { provider: item.provider, isEnabled: item.isEnabled, configJson: item.configJson });
+    } else if (item.isEnabled && isValidEmailProviderConfig(item.provider, item.configJson)) {
+      willHaveEnabledEmail = true;
     }
   }
-  if (!willHaveEnabledSmtp) {
+  if (!willHaveEnabledEmail) {
     for (const row of finalEmailState.values()) {
-      if (row.provider === "SMTP" && row.isEnabled) {
-        willHaveEnabledSmtp = true;
+      if (row.isEnabled && isValidEmailProviderConfig(row.provider, row.configJson)) {
+        willHaveEnabledEmail = true;
         break;
       }
     }
@@ -638,9 +639,9 @@ export async function planConfigMigration(
       effectiveSiteUrl = existingSite.siteUrl ?? null;
     } else {
       let registrationEnabled = validated.registrationEnabled;
-      if (registrationEnabled && !willHaveEnabledSmtp) {
+      if (registrationEnabled && !willHaveEnabledEmail) {
         registrationEnabled = false;
-        warnings.push("当前站点未启用 SMTP 邮件通道，站点配置中的「开放用户注册」已暂设为关闭。");
+        warnings.push("当前站点未启用邮件渠道，站点配置中的「开放用户注册」已暂设为关闭。");
       }
       if (existingSite && existingSite.siteUrl && existingSite.siteUrl !== validated.siteUrl) {
         warnings.push("已覆盖站点地址（siteUrl），请核对新站域名及支付回调配置。");

@@ -6,6 +6,7 @@ import { appError } from "@/lib/app-error";
 import { BASE_CURRENCY, convertFromBaseMinor, currencyLabel, formatMinor, isCurrencyCode, parseExchangeRate } from "@/lib/money";
 import { validateSiteSettingsInput, type SiteSettingsInput } from "@/lib/validators/site";
 import { SITE_TRANSLATION_FIELDS, normalizeContentTranslations, readContentTranslations, serializeContentTranslations, type ContentTranslationLocale, type ContentTranslations } from "@/lib/content-translations";
+import { isValidEmailProviderConfig } from "@/server/push/provider-definitions";
 import { requireAdmin } from "@/server/telefunc-context";
 import { getSiteSettings, invalidateSiteSettings } from "./public-settings";
 
@@ -35,12 +36,12 @@ async function internalOnSaveSiteSettings(input: SiteSettingsInput) {
   const { database, db } = requireAdmin();
   const values = validateSiteSettingsInput(input);
   if (values.registrationEnabled) {
-    const [smtpProvider] = await db
+    const enabledEmailProviders = await db
       .select({ provider: pushChannelConfig.provider, configJson: pushChannelConfig.configJson })
       .from(pushChannelConfig)
-      .where(and(eq(pushChannelConfig.channel, "EMAIL"), eq(pushChannelConfig.provider, "SMTP"), eq(pushChannelConfig.isEnabled, true)))
-      .limit(1);
-    if (!smtpProvider) appError("REGISTRATION_SMTP_REQUIRED");
+      .where(and(eq(pushChannelConfig.channel, "EMAIL"), eq(pushChannelConfig.isEnabled, true)));
+    const hasEnabledEmail = enabledEmailProviders.some((row) => isValidEmailProviderConfig(row.provider, row.configJson));
+    if (!hasEnabledEmail) appError("REGISTRATION_EMAIL_REQUIRED");
   }
   const now = new Date();
   const translationsJson = serializeContentTranslations(normalizeSiteTranslations(input.translations), SITE_TRANSLATION_FIELDS);

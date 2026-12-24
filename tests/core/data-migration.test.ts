@@ -338,7 +338,7 @@ describe("data migration full 10-module round-trip", () => {
 });
 
 describe("data migration conflict modes and safety guards", () => {
-  test("handles push channel mutual exclusion, SMTP registration downgrade, supplier credential revision bump, and card dedup", async () => {
+  test("handles push channel mutual exclusion, enabled email channel registration preservation, supplier credential revision bump, and card dedup", async () => {
     const context = createTestDatabase();
     try {
       const now = Date.now();
@@ -409,11 +409,11 @@ describe("data migration conflict modes and safety guards", () => {
       });
 
       setAdminContext(context.database);
-      // Skip mode: Imported SMTP is forced disabled because Existing API is already enabled -> registrationEnabled downgrades to false!
+      // Skip mode: Imported SMTP is forced disabled because Existing API is already enabled, while registrationEnabled stays enabled.
       const skipPreview = await onPreviewMigrationImport({ json: payload, conflictMode: "skip" });
       expect(skipPreview.summary.pushChannels).toEqual({ total: 1, create: 1, update: 0, skip: 0 });
       expect(skipPreview.summary.cards).toEqual({ total: 4, create: 1, update: 0, skip: 3 });
-      expect(skipPreview.warnings.some((w) => w.includes("开放用户注册"))).toBe(true);
+      expect(skipPreview.warnings.some((w) => w.includes("开放用户注册"))).toBe(false);
       expect(skipPreview.warnings.some((w) => w.includes("已设为停用"))).toBe(true);
       expect(skipPreview.warnings.some((w) => w.includes("未匹配到"))).toBe(true);
       expect(skipPreview.warnings.some((w) => w.includes("自动去重跳过"))).toBe(true);
@@ -441,6 +441,71 @@ describe("data migration conflict modes and safety guards", () => {
         { content: "DUP-SOLD", status: "SOLD" },
         { content: "FRESH-1", status: "UNUSED" },
       ]);
+    } finally {
+      context.close();
+    }
+  });
+
+  test("downgrades registrationEnabled without any enabled email channel and preserves it with enabled Cloudflare email", async () => {
+    const context = createTestDatabase();
+    try {
+      const now = Date.now();
+      context.sqlite.query(
+        "INSERT INTO pushChannelConfig (channel, provider, name, isEnabled, configJson, createdAt, updatedAt) VALUES ('EMAIL', 'SMTP', 'Disabled SMTP', 0, ?, ?, ?)",
+      ).run(JSON.stringify({ schemaVersion: 1, kind: "smtp", host: "smtp.example.com", port: 465, secure: true, username: "u", password: "p", authType: "login", from: "u@example.com" }), now, now);
+
+      setAdminContext(context.database);
+      const withoutEnabledEmail = JSON.stringify({
+        format: MIGRATION_FORMAT,
+        version: MIGRATION_FORMAT_VERSION,
+        appVersion: "1.5.3",
+        exportedAt: new Date(now).toISOString(),
+        scopes: { ...emptyScopes(), siteSettings: true },
+        data: {
+          siteSettings: {
+            siteName: "无邮件站点",
+            siteUrl: "https://no-email.example.com",
+            registrationEnabled: true,
+            timezone: "Asia/Shanghai",
+            currency: "CNY",
+            exchangeRate: 1,
+          },
+        },
+      });
+      const downgradeResult = await onImportMigrationData({ json: withoutEnabledEmail, conflictMode: "overwrite" });
+      expect(downgradeResult.warnings.some((w) => w.includes("开放用户注册"))).toBe(true);
+      const downgradedSite = context.sqlite.query("SELECT registrationEnabled FROM siteSetting WHERE id = 1").get() as { registrationEnabled: number };
+      expect(downgradedSite.registrationEnabled).toBe(0);
+
+      const withCloudflareEmail = JSON.stringify({
+        format: MIGRATION_FORMAT,
+        version: MIGRATION_FORMAT_VERSION,
+        appVersion: "1.5.3",
+        exportedAt: new Date(now).toISOString(),
+        scopes: { ...emptyScopes(), siteSettings: true, pushChannels: true },
+        data: {
+          siteSettings: {
+            siteName: "CF 邮件站点",
+            siteUrl: "https://cf-email.example.com",
+            registrationEnabled: true,
+            timezone: "Asia/Shanghai",
+            currency: "CNY",
+            exchangeRate: 1,
+          },
+          pushChannels: [{
+            channel: "EMAIL",
+            provider: "CLOUDFLARE",
+            name: "Cloudflare Mail",
+            isEnabled: true,
+            config: { kind: "cloudflare", from: "noreply@example.com" },
+          }],
+        },
+      });
+      const cfPreview = await onPreviewMigrationImport({ json: withCloudflareEmail, conflictMode: "overwrite" });
+      expect(cfPreview.warnings.some((w) => w.includes("开放用户注册"))).toBe(false);
+      await onImportMigrationData({ json: withCloudflareEmail, conflictMode: "overwrite" });
+      const cfSite = context.sqlite.query("SELECT registrationEnabled FROM siteSetting WHERE id = 1").get() as { registrationEnabled: number };
+      expect(cfSite.registrationEnabled).toBe(1);
     } finally {
       context.close();
     }

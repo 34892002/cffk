@@ -30,7 +30,7 @@ export const zhTWErrorMessages: Record<string, string> = {
   SITE_FOOTER_CODE_FORBIDDEN_TAG: "頁尾程式碼不能包含 html、head、body 或 doctype 文件結構標籤。",
   SITE_TIMEZONE_INVALID: "網站時區無效。",
   SITE_SETTINGS_NOT_FOUND: "網站設定不存在。",
-  REGISTRATION_SMTP_REQUIRED: "開啟註冊前請先啟用 SMTP 郵件。",
+  REGISTRATION_EMAIL_REQUIRED: "開啟註冊前請先設定並啟用郵件管道。",
 
   ADMIN_NOT_FOUND: "管理員帳號不存在。",
   ADMIN_SELF_STATUS_CHANGE_FORBIDDEN: "不能停用自己的管理員權限。",

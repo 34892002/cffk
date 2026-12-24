@@ -212,7 +212,7 @@
                 <Field orientation="horizontal">
                   <div class="flex-1">
                     <FieldLabel for="registration-enabled">开放用户注册</FieldLabel>
-                    <FieldDescription>关闭后，访客无法创建新账号。</FieldDescription>
+                    <FieldDescription>关闭后，访客无法创建新账号；开启前需先配置并启用任意邮件渠道（API、SMTP 或 Cloudflare）。</FieldDescription>
                   </div>
                   <Switch id="registration-enabled" :model-value="componentField.modelValue" @update:model-value="componentField['onUpdate:modelValue']" />
                 </Field>
