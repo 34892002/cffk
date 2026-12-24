@@ -43,9 +43,10 @@
               </Button>
             </div>
 
-            <FieldDescription v-if="deliveryType === 'FIXED_CARD'">
-              固定内容自动发货强制限购 1 件，不支持配置批发价。
-            </FieldDescription>
+            <Alert v-if="deliveryType === 'FIXED_CARD'" class="border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300">
+              <AlertTriangleIcon />
+              <AlertDescription class="text-current">固定内容自动发货强制限购 1 件，不支持配置批发价。</AlertDescription>
+            </Alert>
             <template v-else>
               <FieldDescription>
                 按购买数量命中满足条件的最高起购档位，整单统一按该档单价计费（最多 {{ MAX_WHOLESALE_TIERS }} 档）。命中批发价时不可与优惠券叠加。
@@ -95,7 +96,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { PlusIcon, Trash2Icon } from "@lucide/vue";
+import { AlertTriangleIcon, PlusIcon, Trash2Icon } from "@lucide/vue";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";

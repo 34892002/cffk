@@ -6,7 +6,7 @@
 
     <form id="product-editor-form" class="border-t" novalidate @submit.prevent="submit">
       <div class="grid gap-8 px-6 py-6 lg:grid-cols-[minmax(0,3fr)_minmax(20rem,1fr)]">
-        <FieldGroup class="gap-6">
+        <FieldGroup class="min-w-0 gap-6">
           <FieldSet class="gap-4">
             <FieldLegend>多语言内容</FieldLegend>
             <Field>
@@ -37,11 +37,158 @@
             </RadioGroup>
           </FieldSet>
           <FieldSeparator />
-          <FieldSet class="gap-4">
-            <div class="flex items-center justify-between gap-3"><FieldLegend>SKU 与价格</FieldLegend><Button v-if="!isSupplierProduct" type="button" variant="outline" size="sm" :disabled="saving || skuSaving" @click="addSku">添加 SKU</Button></div>
+          <FieldSet class="min-w-0 gap-4">
+            <div class="flex items-center justify-between gap-3">
+              <FieldLegend>SKU 与价格</FieldLegend>
+              <Button v-if="!isSupplierProduct" type="button" variant="outline" size="sm" :disabled="saving || skuSaving" @click="addSku">
+                <PlusIcon data-icon="inline-start" />
+                添加 SKU
+              </Button>
+            </div>
             <FieldDescription>{{ isSupplierProduct ? "可编辑本地展示名称、售价、排序和状态；供应商绑定与履约配置不可在此修改。" : "保存后以列表形式维护 SKU，减少重复表单空间；发货方式由上方商品设置统一控制。" }}</FieldDescription>
-            <p class="text-xs text-orange-600 dark:text-orange-400">*多语言配置仅用于 SKU 名称，价格/库存等所有语言共用。</p>
-            <div class="overflow-x-auto rounded-lg border"><table v-if="skuDrafts.length" class="w-full text-sm"><thead class="border-b bg-muted/40 text-left"><tr><th class="p-3">SKU 名称</th><th class="p-3">价格（元）</th><th class="p-3">购买范围</th><th class="p-3">库存/内容</th><th class="p-3">状态</th><th class="p-3">操作</th></tr></thead><tbody><tr v-for="sku in skuDrafts" :key="sku.id ?? sku.clientKey" class="border-b last:border-0"><td class="p-3"><Input v-show="editorLocale === 'zh-CN'" v-model="sku.name" /><Input v-show="editorLocale !== 'zh-CN'" v-model="skuTranslation(sku).name" :placeholder="sku.name" /></td><td class="min-w-36 p-3"><div class="flex flex-col gap-1"><Input v-model="sku.price" inputmode="decimal" /><p v-if="!isSupplierProduct && skuPricingSummary(sku)" class="text-xs text-muted-foreground">{{ skuPricingSummary(sku) }}</p></div></td><td class="p-3"><div v-if="!isSupplierProduct" class="flex min-w-36 items-center gap-2"><Input v-model.number="sku.minBuy" type="number" min="1" :disabled="deliveryType === 'FIXED_CARD'" /><span>-</span><Input v-model.number="sku.maxBuy" type="number" min="1" :disabled="deliveryType === 'FIXED_CARD'" /></div><span v-else class="text-muted-foreground">供应商配置</span></td><td class="min-w-52 p-3"><template v-if="isSupplierProduct"><span class="text-muted-foreground">供应商履约</span></template><Input v-else-if="deliveryType === 'MANUAL' || deliveryType === 'EXPRESS'" :model-value="sku.physicalStock ?? 0" type="number" min="0" @update:model-value="sku.physicalStock = Number($event)" /><Textarea v-else-if="deliveryType === 'FIXED_CARD'" v-model="sku.fixedDeliveryContent" rows="1" /><span v-else class="text-muted-foreground">卡密库存</span></td><td class="p-3"><Select v-model="sku.status"><SelectTrigger class="min-w-24"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="ACTIVE">启用</SelectItem><SelectItem value="INACTIVE">停用</SelectItem></SelectContent></Select></td><td class="whitespace-nowrap p-3"><div class="flex gap-2"><Button v-if="!isSupplierProduct" type="button" size="sm" variant="outline" :disabled="saving || skuSaving" @click="openSkuPricing(sku)">价格/批发</Button><Button v-if="editing && !isSupplierProduct" type="button" size="sm" :disabled="skuSaving" @click="saveSku(sku)">{{ sku.id ? '保存' : '创建' }}</Button><Button v-if="editing && sku.id && !isSupplierProduct" type="button" size="sm" variant="destructive" :disabled="skuSaving" @click="removeSku(sku)">删除</Button><Button v-if="!editing || !sku.id" type="button" size="sm" variant="outline" :disabled="saving" @click="discardSku(sku)">移除</Button></div></td></tr></tbody></table><p v-else class="p-6 text-center text-sm text-muted-foreground">暂无 SKU，请点击“添加 SKU”。</p></div>
+            <Alert class="border-blue-500/25 bg-blue-500/5 text-blue-700 dark:text-blue-300">
+              <InfoIcon />
+              <AlertDescription class="text-current">多语言配置仅用于 SKU 名称，价格/库存等所有语言共用。</AlertDescription>
+            </Alert>
+            <TooltipProvider :delay-duration="150">
+              <div class="overflow-hidden rounded-lg border bg-card">
+                <Table v-if="skuDrafts.length" class="[&_th:not(:last-child)]:border-r [&_td:not(:last-child)]:border-r">
+                  <TableHeader class="bg-muted/40">
+                    <TableRow class="hover:bg-transparent">
+                      <TableHead class="h-10 px-2.5 text-xs font-medium text-foreground">SKU 名称</TableHead>
+                      <TableHead class="h-10 px-2.5 text-xs font-medium text-foreground">价格（元）</TableHead>
+                      <TableHead class="h-10 px-2.5 text-xs font-medium text-foreground">购买范围</TableHead>
+                      <TableHead class="h-10 px-2.5 text-xs font-medium text-foreground">库存/内容</TableHead>
+                      <TableHead class="h-10 px-2.5 text-xs font-medium text-foreground">状态</TableHead>
+                      <TableHead class="h-10 px-2.5 text-xs font-medium text-foreground">操作</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    <TableRow v-for="sku in skuDrafts" :key="sku.id ?? sku.clientKey">
+                      <TableCell class="min-w-32 px-2.5 py-2.5">
+                        <Input v-if="editorLocale === 'zh-CN'" v-model="sku.name" class="h-8" placeholder="输入规格名称" aria-label="SKU 名称" />
+                        <Input v-else v-model="skuTranslation(sku).name" class="h-8" :placeholder="sku.name || '输入规格名称'" aria-label="SKU 名称" />
+                      </TableCell>
+                      <TableCell class="px-2.5 py-2.5">
+                        <div class="flex items-center gap-2">
+                          <InputGroup class="h-8 w-24 shrink-0">
+                            <InputGroupAddon align="inline-start"><InputGroupText>¥</InputGroupText></InputGroupAddon>
+                            <InputGroupInput v-model="sku.price" class="h-full tabular-nums" inputmode="decimal" aria-label="价格（元）" />
+                          </InputGroup>
+                          <Tooltip v-if="!isSupplierProduct && skuPricingSummary(sku)">
+                            <TooltipTrigger as-child>
+                              <button type="button" class="inline-flex shrink-0" aria-label="查看价格与批发详情" @click="openSkuPricing(sku)">
+                                <Badge variant="secondary" class="h-7 cursor-pointer rounded-md px-2 font-normal text-muted-foreground tabular-nums transition-colors hover:text-foreground">{{ skuPricingSummary(sku) }}</Badge>
+                              </button>
+                            </TooltipTrigger>
+                            <TooltipContent>
+                              <p>{{ skuPricingTooltip(sku) }}</p>
+                            </TooltipContent>
+                          </Tooltip>
+                        </div>
+                      </TableCell>
+                      <TableCell class="px-2.5 py-2.5">
+                        <div v-if="!isSupplierProduct" class="flex items-center gap-1.5">
+                          <Input v-model.number="sku.minBuy" class="h-8 w-14 px-2 text-center tabular-nums" type="number" min="1" :disabled="deliveryType === 'FIXED_CARD'" aria-label="最小购买数量" />
+                          <span class="text-xs text-muted-foreground">~</span>
+                          <Input v-model.number="sku.maxBuy" class="h-8 w-14 px-2 text-center tabular-nums" type="number" min="1" :disabled="deliveryType === 'FIXED_CARD'" aria-label="最大购买数量" />
+                          <span class="text-xs text-muted-foreground">件</span>
+                        </div>
+                        <Badge v-else variant="outline" class="font-normal text-muted-foreground">供应商配置</Badge>
+                      </TableCell>
+                      <TableCell class="px-2.5 py-2.5">
+                        <Badge v-if="isSupplierProduct" variant="outline" class="font-normal text-muted-foreground">供应商履约</Badge>
+                        <InputGroup v-else-if="deliveryType === 'MANUAL' || deliveryType === 'EXPRESS'" class="h-8 w-28">
+                          <InputGroupInput :model-value="sku.physicalStock ?? 0" class="h-full tabular-nums" type="number" min="0" aria-label="库存数量" @update:model-value="sku.physicalStock = Number($event)" />
+                          <InputGroupAddon align="inline-end"><InputGroupText>件</InputGroupText></InputGroupAddon>
+                        </InputGroup>
+                        <template v-else-if="deliveryType === 'FIXED_CARD'">
+                          <InputGroup v-if="!isMultilineContent(sku.fixedDeliveryContent)" class="h-8 w-36">
+                            <InputGroupInput v-model="sku.fixedDeliveryContent" class="h-full" placeholder="固定发货内容" aria-label="固定发货内容" />
+                            <InputGroupAddon align="inline-end">
+                              <Popover>
+                                <PopoverTrigger as-child>
+                                  <InputGroupButton type="button" size="icon-xs" title="展开多行编辑" aria-label="展开多行编辑">
+                                    <Maximize2Icon />
+                                  </InputGroupButton>
+                                </PopoverTrigger>
+                                <PopoverContent align="start" class="w-80 p-3">
+                                  <div class="flex flex-col gap-2">
+                                    <p class="text-xs font-medium text-muted-foreground">固定发货内容（支持多行）</p>
+                                    <Textarea v-model="sku.fixedDeliveryContent" rows="5" placeholder="输入固定发货内容" />
+                                  </div>
+                                </PopoverContent>
+                              </Popover>
+                            </InputGroupAddon>
+                          </InputGroup>
+                          <Popover v-else>
+                            <PopoverTrigger as-child>
+                              <Button type="button" variant="outline" size="sm" class="w-36 justify-between font-normal">
+                                <span class="truncate">{{ fixedContentPreview(sku.fixedDeliveryContent) }}</span>
+                                <Badge variant="secondary" class="px-1.5">{{ fixedContentLineCount(sku.fixedDeliveryContent) }}行</Badge>
+                              </Button>
+                            </PopoverTrigger>
+                            <PopoverContent align="start" class="w-80 p-3">
+                              <div class="flex flex-col gap-2">
+                                <p class="text-xs font-medium text-muted-foreground">固定发货内容（支持多行）</p>
+                                <Textarea v-model="sku.fixedDeliveryContent" rows="5" placeholder="输入固定发货内容" />
+                              </div>
+                            </PopoverContent>
+                          </Popover>
+                        </template>
+                        <Badge v-else variant="outline" class="font-normal text-muted-foreground">卡密库存</Badge>
+                      </TableCell>
+                      <TableCell class="px-2.5 py-2.5">
+                        <Select v-model="sku.status">
+                          <SelectTrigger size="sm" class="w-24" aria-label="SKU 状态">
+                            <SelectValue>
+                              <span class="flex items-center gap-1.5">
+                                <span :class="cn('size-2 shrink-0 rounded-full', sku.status === 'ACTIVE' ? 'bg-emerald-500' : 'bg-muted-foreground/40')" />
+                                <span>{{ sku.status === 'ACTIVE' ? '启用' : '停用' }}</span>
+                              </span>
+                            </SelectValue>
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectGroup>
+                              <SelectItem value="ACTIVE">
+                                <span class="flex items-center gap-1.5">
+                                  <span class="size-2 shrink-0 rounded-full bg-emerald-500" />
+                                  <span>启用</span>
+                                </span>
+                              </SelectItem>
+                              <SelectItem value="INACTIVE">
+                                <span class="flex items-center gap-1.5">
+                                  <span class="size-2 shrink-0 rounded-full bg-muted-foreground/40" />
+                                  <span>停用</span>
+                                </span>
+                              </SelectItem>
+                            </SelectGroup>
+                          </SelectContent>
+                        </Select>
+                      </TableCell>
+                      <TableCell class="px-2.5 py-2.5">
+                        <div class="flex items-center gap-1.5">
+                          <Button v-if="!isSupplierProduct" type="button" size="sm" variant="outline" :disabled="saving || skuSaving" @click="openSkuPricing(sku)">
+                            <SlidersHorizontalIcon data-icon="inline-start" />
+                            配置价格/批发
+                          </Button>
+                          <Button v-if="editing && !isSupplierProduct" type="button" size="sm" variant="secondary" :disabled="skuSaving" @click="saveSku(sku)">{{ sku.id ? '保存' : '创建' }}</Button>
+                          <Button v-if="editing && sku.id && !isSupplierProduct" type="button" size="sm" variant="outline" class="border-destructive/30 bg-destructive/5 text-destructive hover:border-destructive/50 hover:bg-destructive/10 hover:text-destructive" :disabled="skuSaving" @click="removeSku(sku)">
+                            <Trash2Icon data-icon="inline-start" />
+                            删除
+                          </Button>
+                          <Button v-if="!editing || !sku.id" type="button" size="sm" variant="ghost" class="text-muted-foreground hover:text-destructive" :disabled="saving" @click="discardSku(sku)">
+                            <Trash2Icon data-icon="inline-start" />
+                            移除
+                          </Button>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  </TableBody>
+                </Table>
+                <p v-else class="p-6 text-center text-sm text-muted-foreground">暂无 SKU，请点击“添加 SKU”。</p>
+              </div>
+            </TooltipProvider>
           </FieldSet>
         </FieldGroup>
 
@@ -155,6 +302,7 @@
 </template>
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from "vue";
+import { InfoIcon, Maximize2Icon, PlusIcon, SlidersHorizontalIcon, Trash2Icon } from "@lucide/vue";
 import { usePageContext } from "vike-vue/usePageContext";
 import { navigate } from "vike/client/router";
 import { toast } from "vue-sonner";
@@ -164,16 +312,23 @@ import { Field as VeeField, useForm } from "vee-validate";
 import AdminPageHeader from "@/components/admin/AdminPageHeader.vue";
 import MediaPickerDialog from "@/components/admin/MediaPickerDialog.vue";
 
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSeparator, FieldSet } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput, InputGroupText } from "@/components/ui/input-group";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
 
 import { formatCentsAsYuan } from "@/lib/payment-utils";
 import type { CustomFieldConfig, CustomFieldOption } from "@/lib/custom-fields";
@@ -313,12 +468,33 @@ function nextSkuName() { const taken = new Set(skuDrafts.value.map((sku) => sku.
 function emptySkuTranslations(): SkuDraftTranslations { return { "zh-TW": { name: "" }, "en-US": { name: "" } }; }
 function skuTranslation(sku: SkuDraft) { return editorLocale.value === "zh-CN" ? sku.translations["en-US"] : sku.translations[editorLocale.value]; }
 function addSku() { const type = deliveryType.value; skuDrafts.value.push({ clientKey: nextDraftKey(), productId: props.productId ?? 0, name: nextSkuName(), price: "0.01", originalPrice: "", costPrice: "", wholesaleTiers: [], status: "ACTIVE", deliveryType: type, fixedDeliveryContent: "", physicalStock: type === "MANUAL" || type === "EXPRESS" ? 0 : null, minBuy: 1, maxBuy: 1, sort: skuDrafts.value.length, translations: emptySkuTranslations() }); }
+function formatCompactYuan(value: string) {
+  return value.replace(/\.00$/, "");
+}
 function skuPricingSummary(sku: SkuDraft) {
   const parts: string[] = [];
-  if (sku.originalPrice) parts.push(`原 ¥${sku.originalPrice}`);
-  if (sku.costPrice) parts.push(`本 ¥${sku.costPrice}`);
+  if (sku.originalPrice) parts.push(`原 ¥${formatCompactYuan(sku.originalPrice)}`);
+  if (sku.costPrice) parts.push(`本 ¥${formatCompactYuan(sku.costPrice)}`);
   if (deliveryType.value !== "FIXED_CARD" && sku.wholesaleTiers.length) parts.push(`批发 ${sku.wholesaleTiers.length} 档`);
   return parts.join(" · ");
+}
+function skuPricingTooltip(sku: SkuDraft) {
+  const parts: string[] = [];
+  if (sku.originalPrice) parts.push(`原价 ¥${sku.originalPrice}`);
+  if (sku.costPrice) parts.push(`成本价 ¥${sku.costPrice}`);
+  if (deliveryType.value !== "FIXED_CARD" && sku.wholesaleTiers.length) {
+    parts.push(`批发：${sku.wholesaleTiers.map((tier) => `${tier.minQuantity}件起 ¥${tier.price}`).join("，")}`);
+  }
+  return parts.join("；");
+}
+function isMultilineContent(value: string) {
+  return value.includes("\n") || value.includes("\r");
+}
+function fixedContentLineCount(value: string) {
+  return value.split(/\r\n|\r|\n/).length;
+}
+function fixedContentPreview(value: string) {
+  return value.split(/\r\n|\r|\n/).find((line) => line.trim())?.trim() || "多行内容";
 }
 function openSkuPricing(sku: SkuDraft) {
   activePricingSku.value = sku;

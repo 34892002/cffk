@@ -161,10 +161,17 @@ async function internalOnGetPushLogs(input?: { page?: number; pageSize?: number;
   return { logs, total: total[0]?.value ?? 0, page, pageSize, queued };
 }
 
+async function internalOnClearPushLogs() {
+  const { db } = requireAdmin();
+  await db.delete(pushRetry);
+  await db.delete(pushLog);
+}
+
 export const onGetPushConfig = telefuncAction(internalOnGetPushConfig);
 export const onSavePushConfig = telefuncAction(internalOnSavePushConfig);
 export const onRetryPushLog = telefuncAction(internalOnRetryPushLog);
 export const onGetPushLogs = telefuncAction(internalOnGetPushLogs);
+export const onClearPushLogs = telefuncAction(internalOnClearPushLogs);
 
 export const onSendQueuedPush = telefuncAction(async (input: { id: number }) => {
   const { database, runtime } = requireAdmin();

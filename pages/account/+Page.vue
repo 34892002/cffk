@@ -13,65 +13,62 @@
         <p class="mt-1 text-sm text-muted-foreground">{{ messages.account.description }}</p>
       </div>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>{{ messages.account.profile.title }}</CardTitle>
-          <CardDescription>{{ messages.account.profile.description }}</CardDescription>
-        </CardHeader>
-        <VeeForm class="flex flex-col gap-4" :validation-schema="toTypedSchema(profileSchema)" :initial-values="profileInitialValues" novalidate @submit="submitProfile">
-          <CardContent class="grid gap-6 md:grid-cols-2 md:items-start">
-            <div class="flex items-center gap-3 rounded-lg border bg-muted/30 px-4 py-3">
-              <Avatar class="size-11">
-                <AvatarFallback>{{ avatarText }}</AvatarFallback>
-              </Avatar>
-              <div class="min-w-0">
-                <p class="truncate font-medium">{{ user.name || messages.account.profile.nameUnset }}</p>
-                <p class="truncate text-sm text-muted-foreground">{{ user.email || messages.account.email.unset }}</p>
-              </div>
+      <Card class="gap-0 py-0">
+        <div class="flex flex-wrap items-center gap-4 px-6 py-5">
+          <Avatar class="size-12 shrink-0">
+            <AvatarFallback class="text-base font-medium">{{ avatarText }}</AvatarFallback>
+          </Avatar>
+          <div class="min-w-0 flex-1">
+            <div class="flex flex-wrap items-center gap-2">
+              <h2 class="truncate text-base font-semibold tracking-normal">{{ user.name || messages.account.profile.nameUnset }}</h2>
+              <Badge :variant="user.emailVerified ? 'secondary' : 'outline'">{{ user.emailVerified ? messages.account.email.verified : messages.account.email.unverified }}</Badge>
             </div>
-            <FieldGroup>
-              <VeeField v-slot="{ componentField, errors }" name="profileName">
-                <Field :data-invalid="errors.length > 0">
-                  <FieldLabel for="profile-name"><span class="text-destructive">*</span> {{ messages.account.addressFields.name }}</FieldLabel>
-                  <Input id="profile-name" v-bind="componentField" autocomplete="name" :aria-invalid="errors.length > 0" />
-                  <FieldError v-if="errors.length" :errors="errors" />
-                </Field>
-              </VeeField>
-            </FieldGroup>
-          </CardContent>
-          <CardFooter class="justify-end"><Button type="submit" :disabled="savingProfile">{{ savingProfile ? messages.account.actions.saving : messages.account.actions.save }}</Button></CardFooter>
-        </VeeForm>
-      </Card>
+            <p class="mt-0.5 truncate text-sm text-muted-foreground">{{ user.email || messages.account.email.unset }}</p>
+          </div>
+        </div>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>{{ messages.account.email.title }}</CardTitle>
-          <CardDescription>{{ messages.account.email.description }}</CardDescription>
-        </CardHeader>
-        <VeeForm class="flex flex-col gap-4" :validation-schema="toTypedSchema(emailSchema)" :initial-values="emailInitialValues" novalidate @submit="submitEmailChange">
-          <CardContent class="grid gap-6 md:grid-cols-2 md:items-start">
-            <div class="rounded-lg border bg-muted/30 px-4 py-3">
-              <div class="flex flex-wrap items-center gap-2">
-                <p class="text-sm font-medium">{{ messages.account.email.current }}</p>
-                <Badge :variant="user.emailVerified ? 'secondary' : 'outline'">{{ user.emailVerified ? messages.account.email.verified : messages.account.email.unverified }}</Badge>
-              </div>
-              <p class="mt-1 truncate text-sm text-muted-foreground">{{ user.email || messages.account.email.unset }}</p>
-            </div>
-            <FieldGroup>
-              <VeeField v-slot="{ componentField, errors }" name="email">
-                <Field :data-invalid="errors.length > 0">
-                  <FieldLabel for="new-email"><span class="text-destructive">*</span> {{ messages.account.email.new }}</FieldLabel>
-                  <Input id="new-email" v-bind="componentField" type="email" autocomplete="email" :aria-invalid="errors.length > 0" />
-                  <FieldDescription>{{ messages.account.email.verificationNotice }}</FieldDescription>
-                  <FieldError v-if="errors.length" :errors="errors" />
-                </Field>
-              </VeeField>
-            </FieldGroup>
-          </CardContent>
-          <CardFooter class="flex-wrap justify-between gap-4">
+        <Separator />
+
+        <VeeForm class="flex flex-col gap-4 px-6 py-6" :validation-schema="toTypedSchema(profileSchema)" :initial-values="profileInitialValues" novalidate @submit="submitProfile">
+          <div class="flex flex-col gap-1">
+            <h3 class="text-base font-semibold tracking-normal">{{ messages.account.profile.title }}</h3>
+            <p class="text-sm text-muted-foreground">{{ messages.account.profile.description }}</p>
+          </div>
+          <FieldGroup>
+            <VeeField v-slot="{ componentField, errors }" name="profileName">
+              <Field :data-invalid="errors.length > 0">
+                <FieldLabel for="profile-name"><span class="text-destructive">*</span> {{ messages.account.addressFields.name }}</FieldLabel>
+                <Input id="profile-name" v-bind="componentField" autocomplete="name" :aria-invalid="errors.length > 0" />
+                <FieldError v-if="errors.length" :errors="errors" />
+              </Field>
+            </VeeField>
+          </FieldGroup>
+          <div class="flex justify-end">
+            <Button type="submit" :disabled="savingProfile">{{ savingProfile ? messages.account.actions.saving : messages.account.actions.save }}</Button>
+          </div>
+        </VeeForm>
+
+        <Separator />
+
+        <VeeForm class="flex flex-col gap-4 px-6 py-6" :validation-schema="toTypedSchema(emailSchema)" :initial-values="emailInitialValues" novalidate @submit="submitEmailChange">
+          <div class="flex flex-col gap-1">
+            <h3 class="text-base font-semibold tracking-normal">{{ messages.account.email.title }}</h3>
+            <p class="text-sm text-muted-foreground">{{ messages.account.email.description }}</p>
+          </div>
+          <FieldGroup>
+            <VeeField v-slot="{ componentField, errors }" name="email">
+              <Field :data-invalid="errors.length > 0">
+                <FieldLabel for="new-email"><span class="text-destructive">*</span> {{ messages.account.email.new }}</FieldLabel>
+                <Input id="new-email" v-bind="componentField" type="email" autocomplete="email" :aria-invalid="errors.length > 0" />
+                <FieldDescription>{{ messages.account.email.verificationNotice }}</FieldDescription>
+                <FieldError v-if="errors.length" :errors="errors" />
+              </Field>
+            </VeeField>
+          </FieldGroup>
+          <div class="flex flex-wrap items-center justify-between gap-3">
             <div v-if="turnstileSiteKey" ref="turnstileElement" class="min-h-16" />
             <Button class="ml-auto" type="submit" :disabled="savingEmail || emailCooldown > 0">{{ savingEmail ? messages.account.email.sending : emailCooldown > 0 ? t(messages.account.email.resendAfter, { seconds: emailCooldown }) : messages.account.email.change }}</Button>
-          </CardFooter>
+          </div>
         </VeeForm>
       </Card>
 
@@ -202,6 +199,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Separator } from "@/components/ui/separator";
 import { authClient } from "@/lib/auth-client";
 import { classifyAuthError } from "@/lib/auth-error-messages";
 import { runTelefunc } from "@/lib/telefunc-client";
@@ -223,7 +221,14 @@ const phonePattern = /^[0-9+()\-\s]{5,32}$/;
 const postalCodePattern = /^[A-Za-z0-9][A-Za-z0-9\- ]{0,19}$/;
 const requiredText = (label: string, max: number) => z.string().trim().min(1, t(messages.value.account.validation.required, { label })).max(max, t(messages.value.account.validation.maxLength, { label, max }));
 const profileSchema = z.object({ profileName: requiredText(messages.value.account.addressFields.name, 100) });
-const emailSchema = z.object({ email: z.string().trim().min(1, messages.value.account.validation.emailRequired).email(messages.value.account.validation.emailInvalid).max(320, messages.value.account.validation.emailMaxLength).transform((value) => value.toLowerCase()) });
+const emailSchema = z.object({
+  email: z.string()
+    .trim()
+    .min(1, messages.value.account.validation.emailRequired)
+    .max(320, messages.value.account.validation.emailMaxLength)
+    .refine((value) => !value || z.string().email().safeParse(value).success, messages.value.account.validation.emailInvalid)
+    .transform((value) => value.toLowerCase()),
+});
 const passwordSchema = z.object({
   currentPassword: z.string().min(1, messages.value.account.validation.currentPasswordRequired),
   newPassword: z.string().min(8, messages.value.account.validation.newPasswordTooShort).max(128, messages.value.account.validation.newPasswordTooLong),

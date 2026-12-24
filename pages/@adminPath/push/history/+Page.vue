@@ -18,9 +18,12 @@
           <Select v-model="scene"><SelectTrigger size="sm" class="w-32 shrink-0" aria-label="按场景筛选"><SelectValue placeholder="全部场景" /></SelectTrigger><SelectContent><SelectItem value="ALL">全部场景</SelectItem><SelectItem v-for="item in sceneOptions" :key="item.value" :value="item.value">{{ item.label }}</SelectItem></SelectContent></Select>
           <Select v-model="status"><SelectTrigger size="sm" class="w-28 shrink-0" aria-label="按状态筛选"><SelectValue placeholder="全部状态" /></SelectTrigger><SelectContent><SelectItem value="ALL">全部状态</SelectItem><SelectItem value="PENDING">等待发送</SelectItem><SelectItem value="PROCESSING">发送中</SelectItem><SelectItem value="SUCCESS">成功</SelectItem><SelectItem value="FAILED">失败</SelectItem><SelectItem value="SKIPPED">已跳过</SelectItem><SelectItem value="EXHAUSTED">重试耗尽</SelectItem></SelectContent></Select>
           <div class="w-64 shrink-0"><DateRangePicker v-model="dateRange" /></div>
-          <div class="flex gap-2"><Button size="sm" :disabled="loading" @click="search">查询</Button><Button variant="outline" size="sm" :disabled="loading" @click="resetFilters">重置</Button></div>
+          <div class="flex gap-2"><Button size="sm" :disabled="loading || clearing" @click="search">查询</Button><Button variant="outline" size="sm" :disabled="loading || clearing" @click="resetFilters">重置</Button></div>
         </div>
-        <div class="flex shrink-0"><Button variant="outline" size="sm" :disabled="loading" aria-label="刷新" title="刷新" @click="loadLogs"><RefreshCwIcon :class="loading ? 'animate-spin' : ''" />刷新</Button></div>
+        <div class="flex shrink-0 items-center gap-2">
+          <Button variant="outline" size="sm" :disabled="loading || clearing" aria-label="刷新" title="刷新" @click="loadLogs"><RefreshCwIcon data-icon="inline-start" :class="loading ? 'animate-spin' : ''" />刷新</Button>
+          <Button variant="outline" size="sm" class="border-destructive/30 text-destructive hover:border-destructive/50 hover:bg-destructive/10 hover:text-destructive" :disabled="loading || clearing || (total === 0 && !hasActiveFilters)" @click="clearDialogOpen = true"><Trash2Icon data-icon="inline-start" />清空日志</Button>
+        </div>
       </template>
       <template #cell-createdAt="{ row }"><span class="whitespace-nowrap text-xs">{{ formatDate(row.createdAt) }}</span></template>
       <template #cell-channel="{ row }"><Badge variant="outline">{{ channelLabel(row.channel) }}</Badge></template>
@@ -75,12 +78,25 @@
         </DialogFooter>
       </DialogContent>
     </Dialog>
+
+    <Dialog v-model:open="clearDialogOpen">
+      <DialogContent class="max-w-md">
+        <DialogHeader class="pr-8">
+          <DialogTitle>清空全部发送日志？</DialogTitle>
+          <DialogDescription>将永久删除全部推送发送日志及关联的重试记录，不受当前筛选条件影响（不会影响「待发送队列」）。此操作不可恢复。</DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <DialogClose as-child><Button type="button" variant="outline" :disabled="clearing">取消</Button></DialogClose>
+          <Button type="button" variant="destructive" :disabled="clearing" @click="clearLogs">{{ clearing ? "清空中..." : "确认清空" }}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   </section>
 </template>
 
 <script lang="ts" setup>
-import { onMounted, ref } from "vue";
-import { RefreshCwIcon } from "@lucide/vue";
+import { computed, onMounted, ref } from "vue";
+import { RefreshCwIcon, Trash2Icon } from "@lucide/vue";
 import { toast } from "vue-sonner";
 import AdminDataTable, { type AdminTableColumn } from "@/components/admin/AdminDataTable.vue";
 import AdminPageHeader from "@/components/admin/AdminPageHeader.vue";
@@ -94,7 +110,7 @@ import Pagination from "@/components/ui/pagination/Pagination.vue";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { runTelefunc, userErrorMessage } from "@/lib/telefunc-client";
-import { onDeleteQueuedPush, onGetPushLogs, onRetryPushLog, onSendQueuedPush } from "@/server/push/admin.telefunc";
+import { onClearPushLogs, onDeleteQueuedPush, onGetPushLogs, onRetryPushLog, onSendQueuedPush } from "@/server/push/admin.telefunc";
 import type { PushScene } from "@/server/push/types";
 import { dateBoundaryInTimezone, formatDateInTimezone, useSiteTimezone } from "@/lib/site-timezone";
 import { DateRangePicker } from "@/components/ui/date-range-picker";
@@ -132,12 +148,15 @@ const total = ref(0);
 const orderNo = ref("");
 const dateRange = ref({ start: "", end: "" });
 const loading = ref(false);
+const clearing = ref(false);
+const clearDialogOpen = ref(false);
 const error = ref<string | null>(null);
 const retryingId = ref<number | null>(null);
 const sendingQueueId = ref<number | null>(null);
 const deletingQueueId = ref<number | null>(null);
 const deleteDialogOpen = ref(false);
 const queueToDelete = ref<QueuedEvent | null>(null);
+const hasActiveFilters = computed(() => channel.value !== "ALL" || messageType.value !== "ALL" || scene.value !== "ALL" || status.value !== "ALL" || Boolean(orderNo.value.trim()) || Boolean(dateRange.value.start) || Boolean(dateRange.value.end));
 async function loadLogs() {
   loading.value = true;
   error.value = null;
@@ -184,6 +203,19 @@ async function confirmDeleteQueued() {
       toast.error("该通知已处理或正在发送，无法删除。");
     }
   } catch (cause) { toast.error(userErrorMessage(cause)); } finally { deletingQueueId.value = null; }
+}
+async function clearLogs() {
+  clearing.value = true;
+  try {
+    await runTelefunc(() => onClearPushLogs(), { successMessage: "发送日志已清空。" });
+    clearDialogOpen.value = false;
+    page.value = 1;
+    await loadLogs();
+  } catch {
+    /* runTelefunc owns feedback */
+  } finally {
+    clearing.value = false;
+  }
 }
 function search() { page.value = 1; void loadLogs(); }
 function resetFilters() { channel.value = "ALL"; messageType.value = "ALL"; scene.value = "ALL"; status.value = "ALL"; orderNo.value = ""; dateRange.value = { start: "", end: "" }; search(); }
