@@ -20,8 +20,6 @@
           <AlertDescription>{{ t(messages.auth.verifyEmail.pendingEmailNotice, { email: pendingEmail }) }}</AlertDescription>
         </Alert>
 
-        <div v-if="turnstileSiteKey" ref="turnstileElement" class="min-h-16" />
-
         <Button
           type="button"
           class="w-full"
@@ -87,7 +85,7 @@ import { toTypedSchema } from "@vee-validate/zod";
 import { LogOutIcon, MailCheckIcon, RefreshCwIcon } from "@lucide/vue";
 import { Field as VeeField, useForm } from "vee-validate";
 import { usePageContext } from "vike-vue/usePageContext";
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, ref } from "vue";
 import { toast } from "vue-sonner";
 import { z } from "zod";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -101,18 +99,9 @@ import StorefrontPreferences from "@/components/storefront/StorefrontPreferences
 import { authClient } from "@/lib/auth-client";
 import { classifyAuthError } from "@/lib/auth-error-messages";
 import { useStorefrontPreferences } from "@/lib/storefront-preferences";
-import { useTurnstile } from "@/lib/use-turnstile";
 
 const pageContext = usePageContext();
 const { messages, t } = useStorefrontPreferences();
-const {
-  element: turnstileElement,
-  siteKey: turnstileSiteKey,
-  token: turnstileToken,
-  load: loadTurnstile,
-  reset: resetTurnstile,
-  headers: turnstileHeaders,
-} = useTurnstile();
 
 const currentEmail = computed(() => pageContext.unverifiedUser?.email ?? "");
 const pendingEmail = ref<string | null>(pageContext.unverifiedUser?.pendingEmail ?? null);
@@ -159,10 +148,6 @@ function handleAuthError(error: unknown) {
     return;
   }
   const kind = classifyAuthError(error);
-  if (kind === "captcha") {
-    toast.error(messages.value.auth.verifyEmail.captchaFailed);
-    return;
-  }
   if (kind === "rateLimited") {
     startCooldown();
     toast.error(messages.value.auth.verifyEmail.rateLimited);
@@ -173,25 +158,17 @@ function handleAuthError(error: unknown) {
 
 async function resend() {
   if (resending.value || changingEmail.value || cooldown.value > 0 || !currentEmail.value) return;
-  if (turnstileSiteKey.value && !turnstileToken.value) {
-    toast.error(messages.value.auth.verifyEmail.captchaRequired);
-    return;
-  }
   resending.value = true;
   try {
-    const fetchOptions = turnstileToken.value ? { headers: turnstileHeaders() } : undefined;
     const result = pendingEmail.value
       ? await authClient.changeEmail({
           newEmail: pendingEmail.value,
           callbackURL: "/",
-          ...(fetchOptions ? { fetchOptions } : {}),
         })
       : await authClient.sendVerificationEmail({
           email: currentEmail.value,
           callbackURL: "/",
-          ...(fetchOptions ? { fetchOptions } : {}),
         });
-    resetTurnstile();
     if (result.error) {
       handleAuthError(result.error);
       return;
@@ -199,7 +176,6 @@ async function resend() {
     startCooldown();
     toast.success(messages.value.auth.verifyEmail.resendSuccess);
   } catch {
-    resetTurnstile();
     toast.error(messages.value.auth.verifyEmail.requestFailed);
   } finally {
     resending.value = false;
@@ -213,18 +189,12 @@ const submitChangeEmail = handleSubmit(async ({ newEmail }) => {
     toast.error(messages.value.auth.verifyEmail.sameAsCurrent);
     return;
   }
-  if (turnstileSiteKey.value && !turnstileToken.value) {
-    toast.error(messages.value.auth.verifyEmail.captchaRequired);
-    return;
-  }
   changingEmail.value = true;
   try {
     const result = await authClient.changeEmail({
       newEmail: normalized,
       callbackURL: "/",
-      ...(turnstileToken.value ? { fetchOptions: { headers: turnstileHeaders() } } : {}),
     });
-    resetTurnstile();
     if (result.error) {
       handleAuthError(result.error);
       return;
@@ -234,7 +204,6 @@ const submitChangeEmail = handleSubmit(async ({ newEmail }) => {
     resetForm({ values: { newEmail: "" } });
     toast.success(messages.value.auth.verifyEmail.changeEmailSuccess);
   } catch {
-    resetTurnstile();
     toast.error(messages.value.auth.verifyEmail.requestFailed);
   } finally {
     changingEmail.value = false;
@@ -261,12 +230,6 @@ async function signOut() {
     signingOut.value = false;
   }
 }
-
-onMounted(() => {
-  void loadTurnstile().catch(() => {
-    toast.error(messages.value.auth.verifyEmail.captchaLoadFailed);
-  });
-});
 
 onBeforeUnmount(() => {
   if (cooldownTimer) clearInterval(cooldownTimer);

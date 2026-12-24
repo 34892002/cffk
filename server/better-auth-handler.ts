@@ -81,11 +81,12 @@ export const betterAuthSessionMiddleware: UniversalMiddleware = enhance(
             .limit(1)
         : [];
       const isDisabled = Boolean(account?.disabledAt);
+      const isRootAdmin = Boolean(userId && account?.rootUserId === userId);
       const isVerified = Boolean(account?.emailVerified);
       const verifiedUser = !isDisabled && isVerified && data?.user
         ? { ...data.user, emailVerified: true }
         : null;
-      const unverifiedUser: UnverifiedUser | null = !isDisabled && !isVerified && data?.user
+      const unverifiedUser: UnverifiedUser | null = !isDisabled && !isVerified && !isRootAdmin && data?.user
         ? {
             id: data.user.id,
             name: data.user.name,
@@ -97,7 +98,7 @@ export const betterAuthSessionMiddleware: UniversalMiddleware = enhance(
         ...context,
         // Disabled or unverified accounts are excluded from business user context.
         user: verifiedUser,
-        isAdmin: Boolean(verifiedUser) && account?.rootUserId === userId,
+        isAdmin: Boolean(verifiedUser) && isRootAdmin,
         unverifiedUser,
       };
       if (!isDisabled && setCookies.length > 0) {

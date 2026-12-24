@@ -11,6 +11,7 @@ import { getDrizzleDb } from "../database/drizzle";
 import { schema } from "../database/drizzle/schema";
 import { dispatchPush } from "./push/service";
 import { allowPasswordResetRequest } from "./auth/reset-rate-limit";
+import { verifyTurnstileToken } from "./security/turnstile";
 import { requestEmailChange } from "./auth/email-change";
 import { AUTH_SESSION_CONFIG, clearStaleDontRememberOnSignIn } from "./auth/session-policy";
 import { allowUnverifiedVerificationEmail, recordPendingUnverifiedEmailChange } from "./auth/verification-rate-limit";
@@ -37,6 +38,20 @@ const REGISTRATION_DISABLED_MESSAGE = "本站还未开启注册功能，如需�
 export function getAuthConfig(runtime?: RuntimeAdapter, publicOrigin?: string, options: AuthConfigOptions = {}): BetterAuthOptions {
   const runtimeEnv = (runtime && "env" in runtime ? runtime.env : undefined) as AuthRuntimeEnv | undefined;
   const turnstile = getTurnstileConfig(env);
+  const requireTurnstileForAuthRequest = async (ctx: { headers?: Headers; request?: Request }) => {
+    if (!turnstile.enabled) return;
+    const token = ctx.headers?.get("x-captcha-response") ?? ctx.request?.headers.get("x-captcha-response");
+    const remoteIp = ctx.headers?.get("cf-connecting-ip") ?? ctx.request?.headers.get("cf-connecting-ip");
+    try {
+      await verifyTurnstileToken(env, token, remoteIp);
+    } catch (cause) {
+      const code = cause instanceof Error ? cause.message : "";
+      if (code === "TURNSTILE_REQUIRED") {
+        throw new APIError("BAD_REQUEST", { code: "MISSING_RESPONSE", message: "Missing CAPTCHA response." });
+      }
+      throw new APIError("FORBIDDEN", { code: "VERIFICATION_FAILED", message: "CAPTCHA verification failed." });
+    }
+  };
   const deliverAuthEmail = async (scene: "EMAIL_VERIFICATION" | "PASSWORD_RESET", recipient: string, actionUrl: string) => {
     const database = runtimeEnv?.DB;
     if (!database) {
@@ -174,6 +189,7 @@ export function getAuthConfig(runtime?: RuntimeAdapter, publicOrigin?: string, o
             return;
           }
 
+          await requireTurnstileForAuthRequest(ctx);
           const email = typeof ctx.body?.email === "string" ? ctx.body.email.trim().toLowerCase() : "";
           if (email) {
             const decision = await allowUnverifiedVerificationEmail(database, `email:${email}`);
@@ -211,6 +227,7 @@ export function getAuthConfig(runtime?: RuntimeAdapter, publicOrigin?: string, o
             return;
           }
 
+          await requireTurnstileForAuthRequest(ctx);
           if (!(await requestEmailChange(database, userId, newEmail))) {
             throw new APIError("TOO_MANY_REQUESTS", { message: "Email change request rate limit exceeded." });
           }
@@ -236,7 +253,7 @@ export function getAuthConfig(runtime?: RuntimeAdapter, publicOrigin?: string, o
     appName: APP_NAME,
     plugins: [
       twoFactor({ issuer: "CFFK 发卡" }),
-      ...(turnstile.enabled ? [captcha({ provider: "cloudflare-turnstile", secretKey: turnstile.secretKey!, endpoints: ["/sign-in/email", "/sign-up/email", "/request-password-reset", "/change-email", "/send-verification-email"] })] : []),
+      ...(turnstile.enabled ? [captcha({ provider: "cloudflare-turnstile", secretKey: turnstile.secretKey!, endpoints: ["/sign-in/email", "/sign-up/email", "/request-password-reset"] })] : []),
     ],
   };
 }
