@@ -1,11 +1,11 @@
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { order, paymentAttempt } from "@/database/drizzle/schema";
 import { reportUnexpectedServerError } from "@/server/error-handling";
 import { getEnabledPaymentProvider, getEnabledPaymentProviderById } from "./config";
 import { PaymentFlowService } from "./flow-service";
 import { PaymentLogService } from "./log-service";
-import { getProviderDefinition } from "./registry";
+import { getProviderDefinition, type PaymentProviderKind } from "./registry";
 import type { PaymentAdapter, PaymentQueryResult } from "./types";
 
 export type PaymentReconciliationResult = {
@@ -71,6 +71,12 @@ export async function reconcilePaymentCandidates(candidates: ReconciliationCandi
   return summary;
 }
 
+/**
+ * Providers whose pending orders are queried before they may be closed: Alipay,
+ * and Nano, which has no payment callback at all and is confirmed only by query.
+ */
+export const ACTIVELY_QUERIED_PROVIDERS: readonly PaymentProviderKind[] = ["ALIPAY", "NANO"];
+
 export async function reconcilePendingAlipayPayments(database: D1Database, runtime: Record<string, unknown> = {}, limit = 50): Promise<PaymentReconciliationResult> {
   const db = createDrizzleDb(database);
   const candidates = await db
@@ -78,14 +84,14 @@ export async function reconcilePendingAlipayPayments(database: D1Database, runti
     .from(order)
     .leftJoin(paymentAttempt, and(
       eq(paymentAttempt.orderId, order.id),
-      eq(paymentAttempt.provider, "ALIPAY"),
+      eq(paymentAttempt.provider, order.paymentProvider),
       eq(paymentAttempt.status, "PENDING"),
-      sql`${paymentAttempt.id} = (SELECT MAX(pa.id) FROM paymentAttempt AS pa WHERE pa.orderId = ${order.id} AND pa.provider = 'ALIPAY' AND pa.status = 'PENDING')`,
+      sql`${paymentAttempt.id} = (SELECT MAX(pa.id) FROM paymentAttempt AS pa WHERE pa.orderId = ${order.id} AND pa.provider = ${order.paymentProvider} AND pa.status = 'PENDING')`,
     ))
     .where(and(
       eq(order.status, "PENDING"),
       eq(order.paymentStatus, "UNPAID"),
-      eq(order.paymentProvider, "ALIPAY"),
+      inArray(order.paymentProvider, [...ACTIVELY_QUERIED_PROVIDERS]),
     ))
     .orderBy(asc(order.createdAt), desc(paymentAttempt.id))
     .limit(Math.max(1, Math.min(limit, 100)));
@@ -118,7 +124,7 @@ export async function reconcilePendingAlipayPayments(database: D1Database, runti
         if (verifyStatus === "PENDING") return;
         await logs.writeBestEffort({
           orderId: candidate.orderId,
-          provider: "ALIPAY",
+          provider: provider.provider,
           orderNo: candidate.orderNo,
           paymentOrderNo: result.paymentOrderNo ?? candidate.paymentOrderNo ?? undefined,
           eventType: "QUERY",
@@ -127,7 +133,7 @@ export async function reconcilePendingAlipayPayments(database: D1Database, runti
           payload: { status: result.status, verified: result.verified, amount: result.amount, paymentProviderId: providerId },
         });
       },
-      report: (candidate, cause) => reportUnexpectedServerError("payment-scheduled-query", cause, { orderId: candidate.orderId, orderNo: candidate.orderNo, provider: "ALIPAY", paymentProviderId: providerId }),
+      report: (candidate, cause) => reportUnexpectedServerError("payment-scheduled-query", cause, { orderId: candidate.orderId, orderNo: candidate.orderNo, provider: provider.provider, paymentProviderId: providerId }),
     });
     summary.confirmed += result.confirmed;
     summary.pending += result.pending;

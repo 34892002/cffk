@@ -28,8 +28,16 @@
                   <p class="mt-1 text-4xl font-bold tracking-tight text-primary sm:text-5xl">{{ formatCnyMinor(payableAmount) }}<CurrencyHint currency="CNY" /></p>
                   <p class="mt-3 text-sm font-medium leading-6 text-foreground">{{ messages.checkout.exactAmountNotice }}</p>
                 </div>
-                <p class="font-medium">{{ messages.checkout.scanWithAlipay }}</p>
+                <div v-if="nanoPayment" class="w-full rounded-xl border-2 border-primary/35 px-5 py-4 text-center shadow-sm" aria-live="polite">
+                  <p class="text-xs text-muted-foreground">{{ messages.checkout.nanoAmount }}</p>
+                  <p class="mt-1 select-all break-all text-2xl font-bold tracking-tight text-primary">{{ nanoPayment.xno }} XNO</p>
+                  <p class="mt-3 text-sm font-medium leading-6 text-foreground">{{ messages.checkout.exactAmountNotice }}</p>
+                  <p class="mt-3 text-xs text-muted-foreground">{{ messages.checkout.nanoAddress }}</p>
+                  <p class="mt-1 select-all break-all font-mono text-xs">{{ nanoPayment.address }}</p>
+                </div>
+                <p class="font-medium">{{ nanoPayment ? messages.checkout.scanWithNano : messages.checkout.scanWithAlipay }}</p>
                 <div class="w-full max-w-72"><PaymentQrCode v-if="qrCode" :value="qrCode" /><p v-else class="py-16 text-sm text-muted-foreground">{{ messages.checkout.preparingQrCode }}</p></div>
+                <Button v-if="nanoPayment" as-child variant="outline"><a :href="qrCode">{{ messages.checkout.openNanoWallet }}</a></Button>
                 <p class="text-xs text-muted-foreground">{{ messages.checkout.autoRefreshNotice }}</p>
               </template>
               <p v-else class="text-sm text-muted-foreground">{{ messages.checkout.notQrPayment }}</p>
@@ -57,6 +65,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatCnyMinor } from "@/lib/money";
+import { parseNanoPaymentUri } from "@/lib/nano";
 import { getLocalOrderGroups } from "@/lib/local-orders";
 import CurrencyHint from "@/components/storefront/CurrencyHint.vue";
 import { useStorefrontPreferences } from "@/lib/storefront-preferences";
@@ -72,6 +81,8 @@ const guestEmail = ref<string | undefined>();
 const order = ref<PublicOrder | null>(null);
 const qrCode = ref("");
 const payableAmount = ref<number | null>(null);
+// A Nano order's QR code is a nano: payment URI; show its exact XNO amount and address as text too.
+const nanoPayment = computed(() => order.value?.paymentProvider === "NANO" ? parseNanoPaymentUri(qrCode.value) : null);
 const error = ref<string | null>(null);
 const resuming = ref(false);
 const orderHref = computed(() => `${guestEmail.value ? "/order" : "/account/order"}${orderNo ? `?orderNo=${encodeURIComponent(orderNo)}` : ""}`);
@@ -120,6 +131,6 @@ async function resumePayment() {
   } catch (cause) { error.value = userErrorMessage(cause, messages.value.checkout.errors.qrCodeFailed); } finally { resuming.value = false; }
 }
 function paymentStatusLabel(status: PublicOrder["paymentStatus"]) { return { UNPAID: messages.value.checkout.paymentStatus.unpaid, PAID: messages.value.checkout.paymentStatus.paid, FAILED: messages.value.checkout.paymentStatus.failed }[status]; }
-function isQrPaymentOrder(record: PublicOrder) { return record.paymentProvider === "PERPAY" || (record.paymentProvider === "ALIPAY" && record.paymentChannel === "face_to_face"); }
+function isQrPaymentOrder(record: PublicOrder) { return record.paymentProvider === "PERPAY" || record.paymentProvider === "NANO" || (record.paymentProvider === "ALIPAY" && record.paymentChannel === "face_to_face"); }
 function isPerpayQrPaymentOrder(record: PublicOrder) { return record.paymentProvider === "PERPAY"; }
 </script>
