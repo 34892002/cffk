@@ -64,6 +64,7 @@ export default {
     scanWithNano: "Scan the code with a Nano wallet, or send the exact amount to the address above",
     nanoAmount: "Amount to pay",
     nanoAddress: "Nano address",
+    openNanoWallet: "Open in a Nano wallet",
     qrCodeLabel: "Alipay payment QR code",
     preparingQrCode: "Preparing the payment QR code...",
     autoRefreshNotice: "This page updates the order status automatically after payment.",

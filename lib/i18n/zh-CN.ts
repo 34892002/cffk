@@ -253,6 +253,7 @@ const messages = {
     scanWithNano: "请使用 Nano 钱包扫码，或向上方地址转入完全一致的金额",
     nanoAmount: "应付金额",
     nanoAddress: "Nano 收款地址",
+    openNanoWallet: "在 Nano 钱包中打开",
     qrCodeLabel: "支付宝付款二维码",
     preparingQrCode: "正在准备收款二维码...",
     autoRefreshNotice: "支付完成后，页面会自动更新订单状态。",

@@ -37,6 +37,7 @@
                 </div>
                 <p class="font-medium">{{ nanoPayment ? messages.checkout.scanWithNano : messages.checkout.scanWithAlipay }}</p>
                 <div class="w-full max-w-72"><PaymentQrCode v-if="qrCode" :value="qrCode" /><p v-else class="py-16 text-sm text-muted-foreground">{{ messages.checkout.preparingQrCode }}</p></div>
+                <Button v-if="nanoPayment" as-child variant="outline"><a :href="qrCode">{{ messages.checkout.openNanoWallet }}</a></Button>
                 <p class="text-xs text-muted-foreground">{{ messages.checkout.autoRefreshNotice }}</p>
               </template>
               <p v-else class="text-sm text-muted-foreground">{{ messages.checkout.notQrPayment }}</p>

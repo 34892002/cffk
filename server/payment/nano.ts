@@ -11,7 +11,11 @@ import type { PaymentAdapter, PaymentQueryResult } from "./types";
 
 /** Tags stay below 0.000001 XNO, so the buyer pays at most that much above the price. */
 const TAG_SPACE = 10n ** 24n;
-const HISTORY_COUNT = 100;
+/** Unreceived blocks read at once; a full page without the amount is an error, never "unpaid". */
+const RECEIVABLE_COUNT = 1000;
+const HISTORY_PAGE = 100;
+/** History pages read per query (newest first), so a busy account is searched 1,000 blocks deep. */
+const HISTORY_PAGES = 10;
 const MAX_RESPONSE_BYTES = 1_000_000;
 
 function orderTag(orderNo: string) {
@@ -59,17 +63,26 @@ async function nodeCall(rpcUrl: string, body: Record<string, string>) {
 
 /** Whether a confirmed block of exactly `raw` has been sent to `address`, received or not. */
 export async function hasNanoPayment(rpcUrl: string, address: string, raw: bigint) {
-  const receivable = await nodeCall(rpcUrl, { action: "receivable", account: address, count: String(HISTORY_COUNT), threshold: raw.toString() });
+  const amount = raw.toString();
+  const receivable = await nodeCall(rpcUrl, { action: "receivable", account: address, count: String(RECEIVABLE_COUNT), threshold: amount });
   const blocks = receivable.blocks;
   if (blocks && typeof blocks === "object" && !Array.isArray(blocks)) {
     // With a threshold the node answers { hash: amount }; receivable lists only confirmed blocks by default.
-    for (const amount of Object.values(blocks as Record<string, unknown>)) if (amount === raw.toString()) return true;
+    const amounts = Object.values(blocks as Record<string, unknown>);
+    if (amounts.includes(amount)) return true;
+    // A full page may hide the payment behind other unreceived blocks: report it instead of leaving the order unpaid.
+    if (amounts.length >= RECEIVABLE_COUNT) throw new Error("NANO_RECEIVABLE_PAGE_FULL");
   }
-  const history = await nodeCall(rpcUrl, { action: "account_history", account: address, count: String(HISTORY_COUNT) });
-  if (Array.isArray(history.history)) {
+  // Already received: search the account's history, newest first, page by page.
+  let head: string | undefined;
+  for (let page = 0; page < HISTORY_PAGES; page += 1) {
+    const history = await nodeCall(rpcUrl, { action: "account_history", account: address, count: String(HISTORY_PAGE), ...(head ? { head } : {}) });
+    if (!Array.isArray(history.history)) return false;
     for (const entry of history.history as Array<Record<string, unknown>>) {
-      if (entry?.type === "receive" && entry.amount === raw.toString() && entry.confirmed === "true") return true;
+      if (entry?.type === "receive" && entry.amount === amount && entry.confirmed === "true") return true;
     }
+    if (typeof history.previous !== "string" || !/^[0-9A-F]{64}$/i.test(history.previous)) return false;
+    head = history.previous;
   }
   return false;
 }

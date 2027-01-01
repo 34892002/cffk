@@ -289,6 +289,7 @@ export default {
     scanWithNano: "請使用 Nano 錢包掃碼，或向上方地址轉入完全一致的金額",
     nanoAmount: "應付金額",
     nanoAddress: "Nano 收款地址",
+    openNanoWallet: "在 Nano 錢包中開啟",
     qrCodeLabel: "支付寶付款 QR Code",
     preparingQrCode: "正在準備收款 QR Code...",
     autoRefreshNotice: "付款完成後，頁面會自動更新訂單狀態。",

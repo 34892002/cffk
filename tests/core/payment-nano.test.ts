@@ -23,7 +23,7 @@ function config(overrides: Record<string, unknown> = {}) {
   return { schemaVersion: 1, address: ADDRESS, rpcUrl: RPC, currency: "CNY", xnoPrice: "5", notifyUrl: "", returnUrl: "https://shop.example.com/payment-result", ...overrides };
 }
 
-type NodeReply = Record<string, unknown> | Error;
+type NodeReply = Record<string, unknown> | Error | ((body: Record<string, string>) => Record<string, unknown>);
 
 /** Replaces fetch with a fake Nano node; `receivable` and `account_history` answer from the given replies. */
 async function withNode<T>(replies: { receivable?: NodeReply; history?: NodeReply }, run: (calls: Array<Record<string, string>>) => Promise<T>) {
@@ -34,8 +34,9 @@ async function withNode<T>(replies: { receivable?: NodeReply; history?: NodeRepl
     assert.equal(request.url, RPC);
     const body = JSON.parse(await request.text()) as Record<string, string>;
     calls.push(body);
-    const reply = body.action === "receivable" ? replies.receivable ?? { blocks: "" } : replies.history ?? { history: "" };
-    if (reply instanceof Error) throw reply;
+    const given = body.action === "receivable" ? replies.receivable ?? { blocks: "" } : replies.history ?? { history: "" };
+    if (given instanceof Error) throw given;
+    const reply = typeof given === "function" ? given(body) : given;
     return new Response(JSON.stringify(reply), { status: 200, headers: { "content-type": "application/json" } });
   }) as typeof fetch;
   try {
@@ -110,7 +111,7 @@ test("query finds the exact amount among confirmed receivable blocks", async () 
     assert.equal(result.verified, true);
     assert.equal(result.amount, 1000, "the order amount is confirmed in the store currency");
     assert.equal(result.orderNo, "ORD-1");
-    assert.deepEqual(calls[0], { action: "receivable", account: ADDRESS, count: "100", threshold: raw.toString() });
+    assert.deepEqual(calls[0], { action: "receivable", account: ADDRESS, count: "1000", threshold: raw.toString() });
   });
 });
 
@@ -154,6 +155,41 @@ test("query surfaces node failures and refuses a missing amount without calling 
     const result = await adapter.query!({ orderNo: "ORD-1", paymentOrderNo: undefined, amount: 1000 });
     assert.equal(result.verified, false);
     assert.equal(calls.length, 0);
+  });
+});
+
+test("a full page of unreceived blocks without the amount is a node error, not an unpaid order", async () => {
+  const adapter = createProviderAdapter("NANO", config());
+  const raw = nanoOrderAmount(1000, "CNY", "5", "ORD-1");
+  const blocks = Object.fromEntries(Array.from({ length: 1000 }, (_, index) => [`HASH${index}`, (raw + BigInt(index + 1)).toString()]));
+  await withNode({ receivable: { blocks } }, async () => {
+    await assert.rejects(adapter.query!({ orderNo: "ORD-1", paymentOrderNo: raw.toString(), amount: 1000 }), /NANO_RECEIVABLE_PAGE_FULL/);
+  });
+  await withNode({ receivable: { blocks: { ...blocks, HASHX: raw.toString() } } }, async () => {
+    assert.equal((await adapter.query!({ orderNo: "ORD-1", paymentOrderNo: raw.toString(), amount: 1000 })).status, "PAID");
+  });
+});
+
+test("a received payment is found on an older history page, and the search stops at the account's first block", async () => {
+  const adapter = createProviderAdapter("NANO", config());
+  const raw = nanoOrderAmount(1000, "CNY", "5", "ORD-1");
+  const PAGE2 = "A".repeat(64);
+  const filler = Array.from({ length: 100 }, () => ({ type: "receive", amount: "1", confirmed: "true" }));
+  await withNode({
+    history: (body) => body.head === PAGE2
+      ? { history: [{ type: "receive", amount: raw.toString(), confirmed: "true" }] }
+      : { history: filler, previous: PAGE2 },
+  }, async (calls) => {
+    assert.equal((await adapter.query!({ orderNo: "ORD-1", paymentOrderNo: raw.toString(), amount: 1000 })).status, "PAID");
+    assert.deepEqual(calls.slice(1).map((call) => call.head), [undefined, PAGE2]);
+  });
+  await withNode({ history: (body) => body.head === PAGE2 ? { history: filler } : { history: filler, previous: PAGE2 } }, async (calls) => {
+    assert.equal((await adapter.query!({ orderNo: "ORD-1", paymentOrderNo: raw.toString(), amount: 1000 })).status, "PENDING");
+    assert.equal(calls.length, 3, "receivable, then two history pages");
+  });
+  await withNode({ history: () => ({ history: filler, previous: PAGE2 }) }, async (calls) => {
+    assert.equal((await adapter.query!({ orderNo: "ORD-1", paymentOrderNo: raw.toString(), amount: 1000 })).status, "PENDING");
+    assert.equal(calls.length, 11, "at most ten history pages per query");
   });
 });
 
