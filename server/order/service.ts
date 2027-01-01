@@ -28,7 +28,7 @@ import { assertSupplierSkuOrderable } from "@/server/supplier/eligibility";
 const DELIVERY_LEASE_MS = 5 * 60 * 1000;
 
 type ContactType = "EMAIL" | "QQ" | "TELEGRAM" | "OTHER";
-type PaymentProvider = "ALIPAY" | "EPAY" | "BEPUSDT" | "STRIPE" | "HASHPAY" | "PERPAY";
+type PaymentProvider = "ALIPAY" | "EPAY" | "BEPUSDT" | "STRIPE" | "HASHPAY" | "PERPAY" | "NANO";
 
 export type CreateOrderInput = {
   productId: number;
@@ -481,7 +481,8 @@ export async function closeExpiredPendingOrders(database: D1Database, cutoff: Da
     eq(order.status, "PENDING"),
     eq(order.paymentStatus, "UNPAID"),
     lt(order.createdAt, cutoff),
-    or(sql`${order.paymentProvider} != 'ALIPAY'`, closeableAlipayOrderIds.length ? inArray(order.id, closeableAlipayOrderIds) : sql`0 = 1`),
+    // Actively queried providers (Alipay, Nano) close only after their last query found no payment.
+    or(sql`${order.paymentProvider} NOT IN ('ALIPAY', 'NANO')`, closeableAlipayOrderIds.length ? inArray(order.id, closeableAlipayOrderIds) : sql`0 = 1`),
   )).limit(limit);
   let closed = 0;
   for (const record of records) if ((await closePendingOrder(database, record.id)).closed) closed += 1;

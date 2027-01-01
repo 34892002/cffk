@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
-import { parseBepusdtConfig, parseEpayConfig, parseHashpayConfig, parseStripeConfig, parsePerpayConfig } from "@/lib/config-schemas";
+import { parseBepusdtConfig, parseEpayConfig, parseHashpayConfig, parseNanoConfig, parseStripeConfig, parsePerpayConfig } from "@/lib/config-schemas";
 import { amountToMinor, isCurrencyCode, minorToAmount } from "@/lib/money";
 import { createPerpayAdapter } from "./perpay";
+import { createNanoAdapter } from "./nano";
 import { createEpayAdapter } from "./epay";
 import { createAlipayPayment, queryAlipayPayment, verifyAlipayCallback } from "./alipay";
 import type { PaymentAdapter, PaymentNotifyResult } from "./types";
@@ -161,6 +162,7 @@ export function createProviderAdapter(provider: PaymentProviderKind, config: Rec
     };
   }
   if (provider === "PERPAY") return createPerpayAdapter(parsePerpayConfig(json));
+  if (provider === "NANO") return createNanoAdapter(parseNanoConfig(json));
   const parsed = parseHashpayConfig(json);
   const hashpayCurrency = isCurrencyCode(parsed.currency) ? parsed.currency : "CNY";
   return {

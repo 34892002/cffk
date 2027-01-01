@@ -7,12 +7,13 @@ import {
   parseBepusdtConfig,
   parseEpayConfig,
   parseHashpayConfig,
+  parseNanoConfig,
   parsePerpayConfig,
   parseStripeConfig,
   type PaymentProviderConfig,
 } from "@/lib/config-schemas";
 
-export type PaymentProviderKind = "ALIPAY" | "EPAY" | "BEPUSDT" | "STRIPE" | "HASHPAY" | "PERPAY";
+export type PaymentProviderKind = "ALIPAY" | "EPAY" | "BEPUSDT" | "STRIPE" | "HASHPAY" | "PERPAY" | "NANO";
 export type PaymentChannel = "web" | "wap" | "face_to_face" | "alipay" | "wxpay" | "qqpay";
 
 
@@ -127,6 +128,25 @@ export const paymentProviderDefinitions: Record<PaymentProviderKind, ProviderDef
     defaults: { schemaVersion: 1, baseUrl: "", apiSecret: "", webhookSecret: "", notifyUrl: "", returnUrl: "" },
     parseConfig: parsePerpayConfig, getChannels: () => [], createAdapter: (config) => createProviderAdapter("PERPAY", config), callbackResponse: "json",
     supportedCurrencies: ["CNY"],
+  },
+  NANO: {
+    provider: "NANO",
+    title: "Nano (XNO)",
+    schemaVersion: 1,
+    fields: [
+      { key: "address", label: "收款地址", type: "text", required: true, description: "商户自己的 Nano 地址（nano_ 开头），买家直接付款到此地址，本系统不保存任何私钥或助记词。" },
+      { key: "rpcUrl", label: "节点 RPC 地址", type: "url", required: true, description: "用于查询收款地址到账记录的 Nano 节点 RPC（HTTPS），只读取 receivable 和 account_history。" },
+      { key: "currency", label: "币种", type: "select", required: true, options: [{ label: "CNY", value: "CNY" }, { label: "USD", value: "USD" }, { label: "TWD", value: "TWD" }, { label: "JPY", value: "JPY" }, { label: "EUR", value: "EUR" }, { label: "GBP", value: "GBP" }] },
+      { key: "xnoPrice", label: "1 XNO 价格", type: "text", required: true, description: "1 XNO 等于多少上面币种，例如 5.20。价格为固定值，不会自动更新，请按需手动调整。" },
+      { ...common.notifyUrl, required: false, description: "Nano 没有支付回调，可留空；订单通过主动查询节点确认到账。" },
+      common.returnUrl,
+    ],
+    defaults: { schemaVersion: 1, address: "", rpcUrl: "", currency: "CNY", xnoPrice: "", notifyUrl: "", returnUrl: "" },
+    parseConfig: parseNanoConfig,
+    getChannels: () => [],
+    createAdapter: (config) => createProviderAdapter("NANO", config),
+    supportedCurrencies: "config",
+    callbackResponse: "text",
   },
 };
 

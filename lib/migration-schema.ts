@@ -33,7 +33,7 @@ export type MigrationScopeSelection = {
 
 export type MigrationConflictMode = "skip" | "overwrite";
 export type LocalDeliveryType = "CARD_AUTO" | "FIXED_CARD" | "MANUAL" | "EXPRESS";
-export type MigrationPaymentProviderKind = "ALIPAY" | "EPAY" | "BEPUSDT" | "STRIPE" | "HASHPAY" | "PERPAY";
+export type MigrationPaymentProviderKind = "ALIPAY" | "EPAY" | "BEPUSDT" | "STRIPE" | "HASHPAY" | "PERPAY" | "NANO";
 export type MigrationPushChannelKind = "EMAIL" | "WECHAT" | "TELEGRAM";
 export type MigrationPushScene = "ORDER_PAID" | "DELIVERY_SUCCESS" | "DELIVERY_FAILED" | "PAYMENT_EXCEPTION";
 
@@ -347,7 +347,7 @@ const templatesAndPoliciesSchema = z.object({
 });
 
 const paymentProviderSchema = z.object({
-  provider: z.enum(["ALIPAY", "EPAY", "BEPUSDT", "STRIPE", "HASHPAY", "PERPAY"]),
+  provider: z.enum(["ALIPAY", "EPAY", "BEPUSDT", "STRIPE", "HASHPAY", "PERPAY", "NANO"]),
   instanceKey: z.string(),
   name: z.string(),
   displayName: z.string(),

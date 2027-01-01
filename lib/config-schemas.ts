@@ -1,4 +1,7 @@
 import { isStorefrontLocale, type StorefrontLocale } from "@/lib/i18n/locale";
+import { isCurrencyCode } from "@/lib/money";
+import { parseXnoPrice } from "@/lib/nano";
+import { isNanoAddress } from "@/lib/nano-address";
 
 export type AlipayMode = "web" | "face_to_face";
 
@@ -69,7 +72,20 @@ export type PerpayConfig = {
   returnUrl: string;
 };
 
-export type PaymentProviderConfig = AlipayConfig | EpayConfig | BepusdtConfig | StripeConfig | HashpayConfig | PerpayConfig;
+export type NanoConfig = {
+  schemaVersion: 1;
+  /** The merchant's own Nano address; buyers pay it directly. */
+  address: string;
+  /** A Nano node RPC endpoint, used only to read the address's incoming payments. */
+  rpcUrl: string;
+  currency: string;
+  /** The price of one XNO in `currency`, set by the merchant, such as "5.20". */
+  xnoPrice: string;
+  notifyUrl: string;
+  returnUrl: string;
+};
+
+export type PaymentProviderConfig = AlipayConfig | EpayConfig | BepusdtConfig | StripeConfig | HashpayConfig | PerpayConfig | NanoConfig;
 
 export type EmailProviderConfig =
   | { kind: "smtp"; host: string; port: number; secure: boolean; username: string; password: string; authType?: "plain" | "login" | "cram-md5"; from: string; fromName?: string; replyTo?: string }
@@ -288,6 +304,32 @@ export function parsePerpayConfig(json: string): PerpayConfig {
     baseUrl: parsed.origin,
     apiSecret: requirePerpaySecret(value.apiSecret, "apiSecret"),
     webhookSecret: requirePerpaySecret(value.webhookSecret, "webhookSecret"),
+    notifyUrl: requirePaymentUrl(value.notifyUrl, "notifyUrl", true),
+    returnUrl: requirePaymentUrl(value.returnUrl, "returnUrl", true),
+  };
+}
+
+export function parseNanoConfig(json: string): NanoConfig {
+  const value = parseJsonObject(json, "Nano");
+  requireSchemaVersion(value, "schemaVersion");
+  const address = requireString(value.address, "address");
+  if (!isNanoAddress(address)) throw new Error("Invalid configuration: address must be a valid Nano address");
+  const rpcUrl = new URL(requireUrl(value.rpcUrl, "rpcUrl"));
+  const loopback = rpcUrl.hostname === "localhost" || rpcUrl.hostname === "127.0.0.1" || rpcUrl.hostname === "[::1]";
+  // The node's answer decides whether an order is paid, so it must come over TLS.
+  if ((rpcUrl.protocol !== "https:" && !(loopback && rpcUrl.protocol === "http:")) || rpcUrl.username || rpcUrl.password || rpcUrl.hash) {
+    throw new Error("Invalid configuration: rpcUrl must be an HTTPS URL");
+  }
+  const currency = requireString(value.currency, "currency").toUpperCase();
+  if (!isCurrencyCode(currency)) throw new Error("Invalid configuration: currency is not supported");
+  const xnoPrice = requireString(value.xnoPrice, "xnoPrice");
+  if (!parseXnoPrice(xnoPrice)) throw new Error("Invalid configuration: xnoPrice must be a positive decimal number");
+  return {
+    schemaVersion: 1,
+    address,
+    rpcUrl: rpcUrl.toString(),
+    currency,
+    xnoPrice,
     notifyUrl: requirePaymentUrl(value.notifyUrl, "notifyUrl", true),
     returnUrl: requirePaymentUrl(value.returnUrl, "returnUrl", true),
   };
